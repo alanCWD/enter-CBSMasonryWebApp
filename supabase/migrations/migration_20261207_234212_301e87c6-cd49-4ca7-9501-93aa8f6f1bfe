@@ -1,0 +1,9 @@
+-- Holding guard while the new function build rolls out: a placeholder location in the cache
+-- makes any earlier build fail its provider call instead of reading reviews from unrelated
+-- businesses on the same Google account. Cleared once the business-matched build is live.
+update public.review_sync_status
+set location_names = '["accounts/0/locations/0"]'::jsonb,
+    last_status = 'never',
+    last_message = null,
+    updated_at = now()
+where source = 'google';

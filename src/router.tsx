@@ -3,6 +3,7 @@ import ServicePage from "./pages/ServicePage";
 import Login from "./pages/admin/Login";
 import AdminUpload from "./pages/admin/Upload";
 import MediaLibrary from "./pages/admin/MediaLibrary";
+import ReviewsAdmin from "./pages/admin/ReviewsAdmin";
 import NotFound from "./pages/NotFound";
 import { SERVICE_PAGES } from "./lib/servicePages";
 
@@ -32,6 +33,11 @@ export const routers = [
       path: "/admin/media",
       name: 'admin-media',
       element: <MediaLibrary />,
+    },
+    {
+      path: "/admin/reviews",
+      name: 'admin-reviews',
+      element: <ReviewsAdmin />,
     },
     /* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */
     {

@@ -1,0 +1,8 @@
+-- The business-matched build is live and found one location named "CBS Masonry Ltd", so the
+-- placeholder guard is no longer needed. No review rows are touched here.
+update public.review_sync_status
+set location_names = '[]'::jsonb,
+    last_status = 'never',
+    last_message = null,
+    updated_at = now()
+where source = 'google' and location_names = '["accounts/0/locations/0"]'::jsonb;

@@ -1,0 +1,10 @@
+-- The first sync stored the ids of five locations it could read before the business match existed.
+-- Clearing that cache only: no reviews were stored, and this lets the next sync resolve the
+-- location by its business name.
+update public.review_sync_status
+set location_names = '[]'::jsonb,
+    last_synced_at = null,
+    last_status = 'never',
+    last_message = null,
+    updated_at = now()
+where source = 'google';

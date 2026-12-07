@@ -10,3 +10,8 @@ verify_jwt = false
 
 [functions.bunny-move]
 verify_jwt = false
+
+# The public reviews section refreshes itself in the background, so this function also
+# accepts requests that do not carry a signed-in user. It only reads public review data.
+[functions.reviews-sync-f343895172b5]
+verify_jwt = false

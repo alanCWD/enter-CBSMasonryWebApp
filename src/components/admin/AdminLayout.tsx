@@ -1,5 +1,5 @@
 import { useNavigate, useLocation } from "react-router-dom";
-import { LogOut, Upload, Image } from "lucide-react";
+import { LogOut, Upload, Image, Star } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 interface AdminLayoutProps {
@@ -19,6 +19,7 @@ const AdminLayout = ({ children }: AdminLayoutProps) => {
   const tabs = [
     { label: "Upload", icon: Upload, path: "/admin/upload" },
     { label: "Media Library", icon: Image, path: "/admin/media" },
+    { label: "Reviews", icon: Star, path: "/admin/reviews" },
   ];
 
   return (

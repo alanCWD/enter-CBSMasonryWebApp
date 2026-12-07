@@ -3181,6 +3181,84 @@ export type Database = {
         }
         Relationships: []
       }
+      review_sync_status: {
+        Row: {
+          is_automatic: boolean
+          label: string
+          last_message: string | null
+          last_status: string
+          last_synced_at: string | null
+          location_names: Json
+          profile_url: string | null
+          source: string
+          updated_at: string
+        }
+        Insert: {
+          is_automatic?: boolean
+          label: string
+          last_message?: string | null
+          last_status?: string
+          last_synced_at?: string | null
+          location_names?: Json
+          profile_url?: string | null
+          source: string
+          updated_at?: string
+        }
+        Update: {
+          is_automatic?: boolean
+          label?: string
+          last_message?: string | null
+          last_status?: string
+          last_synced_at?: string | null
+          location_names?: Json
+          profile_url?: string | null
+          source?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      site_reviews: {
+        Row: {
+          author_name: string
+          body: string
+          created_at: string
+          external_id: string
+          id: string
+          is_published: boolean
+          rating: number
+          reviewed_at: string
+          source: string
+          source_url: string | null
+          updated_at: string
+        }
+        Insert: {
+          author_name: string
+          body?: string
+          created_at?: string
+          external_id: string
+          id?: string
+          is_published?: boolean
+          rating: number
+          reviewed_at: string
+          source: string
+          source_url?: string | null
+          updated_at?: string
+        }
+        Update: {
+          author_name?: string
+          body?: string
+          created_at?: string
+          external_id?: string
+          id?: string
+          is_published?: boolean
+          rating?: number
+          reviewed_at?: string
+          source?: string
+          source_url?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -3230,7 +3308,7 @@ export type Database = {
         }
         Relationships: []
       }
-      messages_2026_10_25: {
+      messages_2026_12_06: {
         Row: {
           event: string | null
           extension: string
@@ -3263,7 +3341,7 @@ export type Database = {
         }
         Relationships: []
       }
-      messages_2026_10_26: {
+      messages_2026_12_07: {
         Row: {
           event: string | null
           extension: string
@@ -3296,7 +3374,7 @@ export type Database = {
         }
         Relationships: []
       }
-      messages_2026_10_27: {
+      messages_2026_12_08: {
         Row: {
           event: string | null
           extension: string
@@ -3329,7 +3407,7 @@ export type Database = {
         }
         Relationships: []
       }
-      messages_2026_10_28: {
+      messages_2026_12_09: {
         Row: {
           event: string | null
           extension: string
@@ -3362,7 +3440,7 @@ export type Database = {
         }
         Relationships: []
       }
-      messages_2026_10_29: {
+      messages_2026_12_10: {
         Row: {
           event: string | null
           extension: string
