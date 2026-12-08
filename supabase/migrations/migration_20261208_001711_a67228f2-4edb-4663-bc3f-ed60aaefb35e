@@ -1,0 +1,9 @@
+-- Negatives imported by the automatic sources (1-2 stars) are held for the admin instead of
+-- appearing on the public site straight away. Only rows created by the sync are affected;
+-- reviews added by hand stay as the admin left them.
+update public.site_reviews
+set is_published = false,
+    updated_at = now()
+where is_published = true
+  and rating < 3
+  and external_id not like 'manual-%';

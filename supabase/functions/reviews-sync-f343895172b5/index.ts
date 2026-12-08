@@ -218,6 +218,30 @@ async function resolveLocations(token: string, cached: string[]): Promise<string
   return matched.slice(0, MAX_LOCATIONS);
 }
 
+/** Reads the first present value among the connector's camelCase and snake_case spellings. */
+const firstText = (item: Record<string, unknown>, keys: string[]): string => {
+  for (const key of keys) {
+    const value = text(item[key]);
+    if (value) return value;
+  }
+  return "";
+};
+
+const firstRating = (item: Record<string, unknown>, keys: string[]): number => {
+  for (const key of keys) {
+    const rating = ratingOf(item[key]);
+    if (rating) return rating;
+  }
+  // Last resort: any 1-5 integer stored under a star/rating shaped field.
+  for (const [key, value] of Object.entries(item)) {
+    if (/star|rating|score/i.test(key) && typeof value === "number") {
+      const rating = ratingOf(value);
+      if (rating) return rating;
+    }
+  }
+  return 0;
+};
+
 function googleRows(
   items: Record<string, unknown>[],
   locationName: string,
@@ -226,24 +250,39 @@ function googleRows(
   const now = new Date().toISOString();
 
   return items.flatMap((item) => {
-    const rating = ratingOf(item.starRating ?? item.rating);
+    // Some payloads wrap the review itself.
+    const record = asObjects([item.review])[0] ? { ...item, ...asObjects([item.review])[0] } : item;
+
+    const rating = firstRating(record, [
+      "starRating",
+      "star_rating",
+      "rating",
+      "stars",
+      "ratingValue",
+      "rating_value",
+    ]);
     if (!rating) return [];
 
-    const reviewer = asObjects([item.reviewer])[0] ?? {};
+    const reviewer = asObjects([record.reviewer])[0] ?? asObjects([record.reviewer_info])[0] ?? {};
     const authorName =
-      text(item.reviewerName) || text(reviewer.displayName) || text(item.authorName) || "Google user";
+      firstText(record, ["reviewerName", "reviewer_name", "authorName", "author_name"]) ||
+      firstText(reviewer, ["displayName", "display_name", "name"]) ||
+      "Google user";
 
     const externalId =
-      text(item.reviewId) || text(item.name) || `${locationName}:${text(item.createTime)}:${authorName}`;
+      firstText(record, ["reviewId", "review_id", "name", "id"]) ||
+      `${locationName}:${firstText(record, ["createTime", "create_time"])}:${authorName}`;
 
-    const reviewedAt = text(item.createTime) || text(item.updateTime) || text(item.reviewedAt) || now;
+    const reviewedAt =
+      firstText(record, ["createTime", "create_time", "updateTime", "update_time", "reviewedAt", "reviewed_at", "date"]) ||
+      now;
 
     return [{
       source: "google" as const,
       external_id: externalId,
       author_name: authorName.slice(0, 120),
       rating,
-      body: (text(item.comment) || text(item.reviewText) || text(item.body)).slice(0, 4000),
+      body: firstText(record, ["comment", "reviewText", "review_text", "body", "text"]).slice(0, 4000),
       reviewed_at: Number.isNaN(Date.parse(reviewedAt)) ? now : reviewedAt,
       source_url: profileUrl,
       is_published: true,
@@ -307,13 +346,38 @@ async function writeStatus(
   });
 }
 
+/** Reviews this negative are held for the admin instead of publishing straight away. */
+const AUTO_PUBLISH_MIN_RATING = 3;
+
 async function storeRows(
   supabase: ReturnType<typeof createClient>,
   rows: ReviewRow[],
 ): Promise<string | null> {
   if (!rows.length) return null;
-  const { error } = await supabase.from("site_reviews").upsert(rows, { onConflict: "source,external_id" });
-  return error?.message ?? null;
+
+  // Hide / publish decisions made in the admin must survive later syncs, so the visibility of
+  // a review that is already stored is never overwritten here.
+  const { data: existing, error: readError } = await supabase
+    .from("site_reviews")
+    .select("external_id")
+    .eq("source", rows[0].source);
+  if (readError) return readError.message;
+
+  const known = new Set((existing ?? []).map((row: { external_id: string }) => row.external_id));
+  const fresh = rows
+    .filter((row) => !known.has(row.external_id))
+    .map((row) => ({ ...row, is_published: row.rating >= AUTO_PUBLISH_MIN_RATING }));
+  const updates = rows.filter((row) => known.has(row.external_id));
+
+  for (const batch of [fresh, updates]) {
+    if (!batch.length) continue;
+    const { error } = await supabase
+      .from("site_reviews")
+      .upsert(batch, { onConflict: "source,external_id" });
+    if (error) return error.message;
+  }
+
+  return null;
 }
 
 async function syncGoogle(
@@ -350,6 +414,7 @@ async function syncGoogle(
   const rows: ReviewRow[] = [];
   const responseKeys = new Set<string>();
   let returned = 0;
+  let itemFields: string[] = [];
 
   for (const locationName of locations) {
     const reviews = await callOperation(token, OP_REVIEWS, {
@@ -364,6 +429,7 @@ async function syncGoogle(
 
     const items = findReviewItems(reviews);
     returned += items.length;
+    if (!itemFields.length && items[0]) itemFields = Object.keys(items[0]).slice(0, 24);
     rows.push(...googleRows(items, locationName, status?.profile_url ?? null));
   }
 
@@ -383,7 +449,8 @@ async function syncGoogle(
     `${returned} returned by Google`,
     `from ${locations.length} location${locations.length === 1 ? "" : "s"}`,
     responseKeys.size ? `fields: ${[...responseKeys].join(", ")}` : "no fields returned",
-  ].join(" \u00b7 ").slice(0, 400);
+    rows.length ? "" : `item fields: ${itemFields.join(", ") || "none"}`,
+  ].filter(Boolean).join(" \u00b7 ").slice(0, 400);
 
   await writeStatus(supabase, "google", {
     location_names: locations,
@@ -542,20 +609,29 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
-    if (action === "hide") {
+    if (action === "hide" || action === "publish") {
       const id = text(body.id);
       if (!id) return json({ error: "Missing review id." }, 400);
 
       const { data, error } = await supabase
         .from("site_reviews")
-        .update({ is_published: false, updated_at: new Date().toISOString() })
+        .update({ is_published: action === "publish", updated_at: new Date().toISOString() })
         .eq("id", id)
-        .in("source", [...MANUAL_SOURCES])
         .select("id");
 
-      if (error) return json({ error: "Could not hide the review.", detail: error.message }, 500);
-      if (!data?.length) return json({ error: "That review cannot be hidden from here." }, 404);
+      if (error) return json({ error: "Could not update the review.", detail: error.message }, 500);
+      if (!data?.length) return json({ error: "That review could not be found." }, 404);
       return json({ ok: true });
+    }
+
+    if (action === "list") {
+      const { data, error } = await supabase
+        .from("site_reviews")
+        .select("id, source, author_name, rating, body, reviewed_at, is_published")
+        .order("reviewed_at", { ascending: false })
+        .limit(200);
+      if (error) return json({ error: "Could not read the reviews.", detail: error.message }, 500);
+      return json({ reviews: data ?? [] });
     }
 
     if (action !== "sync") {

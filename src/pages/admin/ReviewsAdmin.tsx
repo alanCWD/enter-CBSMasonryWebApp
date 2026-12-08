@@ -1,13 +1,32 @@
-import { useState } from "react";
-import { AlertCircle, CheckCircle, Facebook, RefreshCw, Star, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, CheckCircle, Eye, EyeOff, RefreshCw, Star } from "lucide-react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { useReviews, type ReviewSource } from "@/hooks/useReviews";
 import { supabase } from "@/integrations/supabase/client";
+
+const SYNC_FUNCTION = "reviews-sync-f343895172b5";
 
 const SOURCE_LABEL: Record<ReviewSource, string> = {
   google: "Google",
   facebook: "Facebook",
   bbb: "BBB",
+};
+
+interface AdminReview {
+  id: string;
+  source: ReviewSource;
+  author_name: string;
+  rating: number;
+  body: string;
+  reviewed_at: string;
+  is_published: boolean;
+}
+
+const formatDate = (value: string | null) => {
+  if (!value) return "Never";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Never";
+  return date.toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" });
 };
 
 const formatDateTime = (value: string | null) => {
@@ -24,8 +43,12 @@ const formatDateTime = (value: string | null) => {
 };
 
 const ReviewsAdmin = () => {
-  const { reviews, statuses, loading, syncNow, refresh } = useReviews();
+  const { statuses, syncNow, loading } = useReviews();
+  const [reviews, setReviews] = useState<AdminReview[]>([]);
+  const [loadError, setLoadError] = useState("");
+  const [filter, setFilter] = useState<"held" | "live">("held");
   const [syncing, setSyncing] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [form, setForm] = useState({
     source: "bbb" as "facebook" | "bbb",
@@ -36,15 +59,53 @@ const ReviewsAdmin = () => {
   });
   const [saving, setSaving] = useState(false);
 
+  const loadReviews = useCallback(async () => {
+    const { data, error } = await supabase.functions.invoke(SYNC_FUNCTION, {
+      body: { action: "list" },
+    });
+    if (error || data?.error) {
+      setLoadError(error?.message || String(data?.error) || "Could not load reviews.");
+      return;
+    }
+    setLoadError("");
+    setReviews((data?.reviews ?? []) as AdminReview[]);
+  }, []);
+
+  useEffect(() => {
+    loadReviews();
+  }, [loadReviews]);
+
   const googleStatus = statuses.find((status) => status.source === "google");
+  const held = reviews.filter((review) => !review.is_published);
+  const live = reviews.filter((review) => review.is_published);
+  const visible = filter === "held" ? held : live;
 
   const handleSync = async (source: "google" | "facebook") => {
     setSyncing(true);
     setMessage(null);
     const result = await syncNow(source);
-    const failed = /fail|could not|not provisioned|no verified|denied|error/i.test(result);
+    const failed = /fail|could not|not configured|not provisioned|no verified|denied|error/i.test(result);
     setMessage({ kind: failed ? "error" : "ok", text: result });
+    await loadReviews();
     setSyncing(false);
+  };
+
+  const handleVisibility = async (review: AdminReview) => {
+    setBusyId(review.id);
+    setMessage(null);
+    const { data, error } = await supabase.functions.invoke(SYNC_FUNCTION, {
+      body: { action: review.is_published ? "hide" : "publish", id: review.id },
+    });
+    if (error || data?.error) {
+      setMessage({ kind: "error", text: error?.message || String(data?.error) });
+    } else {
+      setMessage({
+        kind: "ok",
+        text: review.is_published ? "Review hidden from the site." : "Review published to the site.",
+      });
+      await loadReviews();
+    }
+    setBusyId(null);
   };
 
   const handleAdd = async (event: React.FormEvent) => {
@@ -52,7 +113,7 @@ const ReviewsAdmin = () => {
     setSaving(true);
     setMessage(null);
 
-    const { data, error } = await supabase.functions.invoke("reviews-sync-f343895172b5", {
+    const { data, error } = await supabase.functions.invoke(SYNC_FUNCTION, {
       body: {
         action: "add",
         source: form.source,
@@ -68,24 +129,10 @@ const ReviewsAdmin = () => {
     } else {
       setMessage({ kind: "ok", text: `${SOURCE_LABEL[form.source]} review added to the site.` });
       setForm({ ...form, author: "", body: "" });
-      await refresh();
+      await loadReviews();
     }
     setSaving(false);
   };
-
-  const handleHide = async (id: string) => {
-    const { data, error } = await supabase.functions.invoke("reviews-sync-f343895172b5", {
-      body: { action: "hide", id },
-    });
-    if (error || data?.error) {
-      setMessage({ kind: "error", text: error?.message || String(data?.error) });
-      return;
-    }
-    setMessage({ kind: "ok", text: "Review hidden from the site." });
-    await refresh();
-  };
-
-  const manualReviews = reviews.filter((review) => review.source !== "google");
 
   return (
     <AdminLayout>
@@ -94,9 +141,10 @@ const ReviewsAdmin = () => {
           <h1 className="text-lg font-bold text-foreground">Reviews</h1>
           <p className="text-xs text-muted-foreground mt-1">
             Google reviews sync through your Google Business Profile. Facebook reviews are
-            collected by Apify&apos;s Facebook Reviews Scraper, which bills about $0.0025 per
-            review — runs are capped at 50 reviews and happen at most once a day. BBB has no
-            public API, so those are added by hand below.
+            collected by Apify&apos;s Facebook Reviews Scraper (about $0.0025 per review; runs are
+            capped at 50 reviews and happen at most once a day). BBB has no public API, so those are
+            added by hand below. Reviews below 3 stars are held here instead of publishing
+            automatically.
           </p>
         </div>
 
@@ -108,9 +156,7 @@ const ReviewsAdmin = () => {
                 <span className="text-[12px] font-semibold text-foreground">{status.label}</span>
                 <span
                   className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm ${
-                    status.is_automatic
-                      ? "bg-primary/10 text-primary"
-                      : "bg-muted text-muted-foreground"
+                    status.is_automatic ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
                   }`}
                 >
                   {status.is_automatic ? "Auto" : "Manual"}
@@ -121,7 +167,10 @@ const ReviewsAdmin = () => {
                 <span className="text-foreground">{formatDateTime(status.last_synced_at)}</span>
               </p>
               <p className="text-[11px] text-muted-foreground">
-                On site: <span className="text-foreground">{reviews.filter((r) => r.source === status.source).length}</span>
+                On site:{" "}
+                <span className="text-foreground">
+                  {reviews.filter((review) => review.source === status.source && review.is_published).length}
+                </span>
               </p>
               {status.last_message && (
                 <p
@@ -143,7 +192,7 @@ const ReviewsAdmin = () => {
             <p className="text-[11px] text-muted-foreground mt-0.5">
               Visitors refresh Google every 6 hours and Facebook once a day. Use these to pull now.
               {googleStatus?.last_status === "error" && (
-                <span className="text-destructive"> Google's last attempt failed.</span>
+                <span className="text-destructive"> Google&apos;s last attempt failed.</span>
               )}
             </p>
           </div>
@@ -184,12 +233,104 @@ const ReviewsAdmin = () => {
           </div>
         )}
 
+        {/* Reviews */}
+        <div className="rounded-lg border border-border bg-background overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-border bg-card/60 flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => setFilter("held")}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                filter === "held"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Held for review ({held.length})
+            </button>
+            <button
+              onClick={() => setFilter("live")}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                filter === "live"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              On the site ({live.length})
+            </button>
+            <span className="text-[11px] text-muted-foreground ml-auto">
+              {loading ? "Loading..." : `${reviews.length} total`}
+            </span>
+          </div>
+
+          {loadError ? (
+            <div className="px-4 py-6 text-[11px] text-destructive">
+              {loadError}
+              <button onClick={loadReviews} className="ml-2 text-primary hover:underline">
+                Try again
+              </button>
+            </div>
+          ) : visible.length === 0 ? (
+            <p className="px-4 py-6 text-[11px] text-muted-foreground">
+              {filter === "held"
+                ? "Nothing is being held. Reviews below 3 stars appear here instead of on the site."
+                : "No published reviews yet. Sync Google or Facebook above."}
+            </p>
+          ) : (
+            <ul className="divide-y divide-border max-h-[480px] overflow-y-auto">
+              {visible.map((review) => (
+                <li key={review.id} className="px-4 py-3 flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-[10px] font-bold flex-shrink-0">
+                    {review.author_name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[12px] font-semibold text-foreground">
+                        {review.author_name}
+                      </span>
+                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {SOURCE_LABEL[review.source]}
+                      </span>
+                      <span className="flex items-center gap-0.5">
+                        {Array.from({ length: review.rating }).map((_, index) => (
+                          <Star key={index} className="w-2.5 h-2.5 fill-yellow-400 text-yellow-400" />
+                        ))}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {formatDate(review.reviewed_at)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">{review.body}</p>
+                  </div>
+                  <button
+                    onClick={() => handleVisibility(review)}
+                    disabled={busyId === review.id}
+                    title={review.is_published ? "Hide from the site" : "Publish to the site"}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-[10px] font-bold uppercase tracking-wide border transition-colors disabled:opacity-50 flex-shrink-0 ${
+                      review.is_published
+                        ? "border-border text-muted-foreground hover:border-destructive hover:text-destructive"
+                        : "border-primary text-primary hover:bg-primary hover:text-primary-foreground"
+                    }`}
+                  >
+                    {review.is_published ? (
+                      <>
+                        <EyeOff className="w-3 h-3" />
+                        Hide
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3 h-3" />
+                        Publish
+                      </>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         {/* Add a manual review */}
         <form onSubmit={handleAdd} className="rounded-lg border border-border bg-background p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <Facebook className="w-3.5 h-3.5 text-primary" />
-            <p className="text-[12px] font-semibold text-foreground">Add a BBB review by hand</p>
-          </div>
+          <p className="text-[12px] font-semibold text-foreground">Add a BBB review by hand</p>
 
           <div className="grid gap-3 sm:grid-cols-4">
             <label className="text-[11px] text-muted-foreground">
@@ -199,8 +340,8 @@ const ReviewsAdmin = () => {
                 onChange={(e) => setForm({ ...form, source: e.target.value as "facebook" | "bbb" })}
                 className="mt-1 w-full text-xs border border-border rounded px-2.5 py-2 bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
               >
-                <option value="facebook">Facebook</option>
                 <option value="bbb">BBB</option>
+                <option value="facebook">Facebook</option>
               </select>
             </label>
 
@@ -266,63 +407,6 @@ const ReviewsAdmin = () => {
             </button>
           </div>
         </form>
-
-        {/* Manual reviews on the site */}
-        <div className="rounded-lg border border-border bg-background overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-border bg-card/60 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Facebook &amp; BBB reviews on the site
-            </span>
-            <span className="text-[11px] text-muted-foreground">{manualReviews.length}</span>
-          </div>
-
-          {loading ? (
-            <div className="p-6 flex justify-center">
-              <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : manualReviews.length === 0 ? (
-            <p className="px-4 py-6 text-[11px] text-muted-foreground">
-              None yet. Add the newest Facebook or BBB review above and it appears on the site
-              immediately.
-            </p>
-          ) : (
-            <ul className="divide-y divide-border">
-              {manualReviews.map((review) => (
-                <li key={review.id} className="px-4 py-3 flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center text-[10px] font-bold flex-shrink-0">
-                    {review.author_name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[12px] font-semibold text-foreground">
-                        {review.author_name}
-                      </span>
-                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                        {SOURCE_LABEL[review.source]}
-                      </span>
-                      <span className="flex items-center gap-0.5">
-                        {Array.from({ length: review.rating }).map((_, index) => (
-                          <Star key={index} className="w-2.5 h-2.5 fill-yellow-400 text-yellow-400" />
-                        ))}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {formatDateTime(review.reviewed_at)}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground mt-1 line-clamp-2">{review.body}</p>
-                  </div>
-                  <button
-                    onClick={() => handleHide(review.id)}
-                    title="Hide from the site"
-                    className="text-muted-foreground hover:text-destructive transition-colors flex-shrink-0 mt-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </div>
     </AdminLayout>
   );
