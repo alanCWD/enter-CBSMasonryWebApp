@@ -11,6 +11,21 @@ const GoogleIcon = () => (
   </svg>
 );
 
+const BbbIcon = () => (
+  <span
+    className="w-4 h-4 rounded-[2px] bg-[hsl(215,90%,38%)] text-white text-[6.5px] font-extrabold tracking-tight flex items-center justify-center flex-shrink-0 leading-none"
+    aria-hidden="true"
+  >
+    BBB
+  </span>
+);
+
+const REVIEW_LINKS = {
+  google: "https://www.google.com/search?q=cbs+masonry+victoria+bc",
+  facebook: "https://www.facebook.com/CbsMasonry/reviews/",
+  bbb: "https://www.bbb.org/ca/bc/langford/profile/mason-contractors/cbs-masonry-ltd-0047-26662",
+};
+
 const services = SERVICE_PAGES.map((page) => ({ label: page.navLabel, href: page.path }));
 
 const hours = [
@@ -116,7 +131,7 @@ const Footer = () => (
           </h3>
           <div className="space-y-2">
             <a
-              href="https://www.google.com/search?q=cbs+masonry+victoria+bc"
+              href={REVIEW_LINKS.google}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-2 px-3 py-2.5 rounded border border-white/10 text-[12px] text-white/50 hover:text-white hover:border-white/20 transition-all"
@@ -126,12 +141,24 @@ const Footer = () => (
               <span className="ml-auto text-yellow-400 text-xs">★★★★★</span>
             </a>
             <a
-              href="#"
+              href={REVIEW_LINKS.facebook}
+              target="_blank"
+              rel="noopener noreferrer"
               className="flex items-center gap-2 px-3 py-2.5 rounded border border-white/10 text-[12px] text-white/50 hover:text-white hover:border-white/20 transition-all"
             >
               <Facebook className="w-4 h-4 text-[#1877F2]" />
               Facebook Reviews
               <span className="ml-auto text-yellow-400 text-xs">★★★★★</span>
+            </a>
+            <a
+              href={REVIEW_LINKS.bbb}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 px-3 py-2.5 rounded border border-white/10 text-[12px] text-white/50 hover:text-white hover:border-white/20 transition-all"
+            >
+              <BbbIcon />
+              BBB Reviews
+              <span className="ml-auto text-primary text-[11px] font-semibold">A+</span>
             </a>
           </div>
         </div>

@@ -17,14 +17,42 @@ const FacebookIcon = () => (
   </svg>
 );
 
+const BbbIcon = () => (
+  <span
+    className="w-4 h-4 rounded-[2px] bg-[hsl(215,90%,38%)] text-white text-[6.5px] font-extrabold tracking-tight flex items-center justify-center flex-shrink-0 leading-none"
+    aria-hidden="true"
+  >
+    BBB
+  </span>
+);
+
+const BBB_REVIEWS_URL =
+  "https://www.bbb.org/ca/bc/langford/profile/mason-contractors/cbs-masonry-ltd-0047-26662";
+
 const SOURCE_LABEL: Partial<Record<ReviewSource, string>> = {
   google: "Google",
   facebook: "Facebook",
 };
 
 const PROFILE_LINKS = [
-  { source: "google" as const, label: "Google", url: "https://www.google.com/search?q=cbs+masonry+victoria+bc" },
-  { source: "facebook" as const, label: "Facebook", url: "https://www.facebook.com/CbsMasonry/reviews/" },
+  {
+    id: "google",
+    label: "Google",
+    url: "https://www.google.com/search?q=cbs+masonry+victoria+bc",
+    mark: <GoogleIcon />,
+  },
+  {
+    id: "facebook",
+    label: "Facebook",
+    url: "https://www.facebook.com/CbsMasonry/reviews/",
+    mark: <FacebookIcon />,
+  },
+  {
+    id: "bbb",
+    label: "BBB",
+    url: BBB_REVIEWS_URL,
+    mark: <BbbIcon />,
+  },
 ];
 
 const SourceMark = ({ source }: { source: ReviewSource }) =>
@@ -143,7 +171,7 @@ const Reviews = () => {
             </h2>
             <div className="w-10 h-[3px] rounded-full bg-primary mb-4" />
             <p className="text-muted-foreground text-sm max-w-md">
-              Check out our reviews from Google and Facebook.
+              Check out our reviews from Google, Facebook & Better Business Bureau.
             </p>
           </div>
 
@@ -187,13 +215,13 @@ const Reviews = () => {
             <div className="flex flex-wrap items-center justify-center gap-2">
               {PROFILE_LINKS.map((profile) => (
                 <a
-                  key={profile.source}
+                  key={profile.id}
                   href={profile.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-border text-[12px] font-semibold text-foreground hover:border-primary hover:text-primary transition-colors"
                 >
-                  <SourceMark source={profile.source} />
+                  {profile.mark}
                   {profile.label}
                 </a>
               ))}
@@ -240,13 +268,13 @@ const Reviews = () => {
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               {PROFILE_LINKS.map((profile) => (
                 <a
-                  key={profile.source}
+                  key={profile.id}
                   href={profile.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-4 py-2 rounded border border-border bg-background text-[12px] font-semibold text-foreground hover:border-primary hover:text-primary transition-colors"
                 >
-                  <SourceMark source={profile.source} />
+                  {profile.mark}
                   Read {profile.label} reviews
                   <ExternalLink className="w-3 h-3" />
                 </a>
