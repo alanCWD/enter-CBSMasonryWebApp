@@ -28,6 +28,15 @@ export const SERVICE_GALLERY_BATCH = 12;
 
 export const HOME_PAGE_LABEL = "Home page";
 
+const VIDEO_EXTENSIONS = ["mp4", "webm", "mov", "m4v", "ogv", "ogg", "avi", "mkv"];
+
+/** Whether a stored file is a video rather than a photo, judged by its extension. */
+export const isVideoFileName = (fileName: string): boolean => {
+  const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
+  return VIDEO_EXTENSIONS.includes(extension);
+};
+
+
 /** Slug of the home page entry in MANAGED_PAGES (it has no fixed photo spots). */
 export const HOME_MANAGED_SLUG = "home";
 

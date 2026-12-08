@@ -1,5 +1,5 @@
-import { Check, CheckCircle, FolderInput, Star } from "lucide-react";
-import { HOME_PAGE_LABEL } from "@/lib/media";
+import { Check, CheckCircle, Film, FolderInput, Star } from "lucide-react";
+import { HOME_PAGE_LABEL, isVideoFileName } from "@/lib/media";
 import type { MediaInventoryProps } from "./inventoryProps";
 
 const PageBadges = ({ pages, compact = false }: { pages: string[]; compact?: boolean }) => (
@@ -68,6 +68,7 @@ const ImageList = ({
               ...(pagesByPhoto.get(file.cdnUrl) ?? []),
               ...(file.featuredHome ? [HOME_PAGE_LABEL] : []),
             ];
+            const isVideo = isVideoFileName(file.fileName);
             const isSelected = selected.has(file.cdnUrl);
             const isSaving = saving.has(file.cdnUrl);
 
@@ -97,14 +98,20 @@ const ImageList = ({
                 <td className="px-2 py-2">
                   <div className="flex items-start gap-3">
                     <div className="relative w-11 h-11 rounded overflow-hidden border border-border flex-shrink-0">
-                      <img
-                        src={file.cdnUrl}
-                        alt={file.fileName}
-                        className="w-full h-full object-cover"
-                        crossOrigin="anonymous"
-                        loading="lazy"
-                        decoding="async"
-                      />
+                      {isVideo ? (
+                        <div className="w-full h-full bg-muted flex items-center justify-center text-muted-foreground">
+                          <Film className="w-4 h-4" />
+                        </div>
+                      ) : (
+                        <img
+                          src={file.cdnUrl}
+                          alt={file.fileName}
+                          className="w-full h-full object-cover"
+                          crossOrigin="anonymous"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      )}
                       {slotSelected && (
                         <div className="absolute inset-0 bg-primary/0 group-hover:bg-primary/25 transition-all flex items-center justify-center">
                           <CheckCircle className="w-4 h-4 text-primary-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -116,6 +123,7 @@ const ImageList = ({
                         className="text-[11px] font-medium text-foreground truncate"
                         title={file.fileName}
                       >
+                        {isVideo && <Film className="inline w-3 h-3 mr-1 -mt-0.5 text-muted-foreground" />}
                         {file.fileName}
                       </p>
                       <p className="text-[10px] text-muted-foreground truncate md:hidden">

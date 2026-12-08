@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SERVICE_PAGES } from "@/lib/servicePages";
+import { isVideoFileName } from "@/lib/media";
 
 export interface PublicPhoto {
   cdnUrl: string;
@@ -54,14 +55,16 @@ export const usePublicMedia = () => {
         folder: row.folder,
         categoryLabel: labels.get(row.folder) ?? "",
       });
+      // Videos live in the library only; the site's image components must never receive one.
+      const onlyPhotos = (row: PhotoRow) => !isVideoFileName(row.file_name);
 
       const grouped: Record<string, PublicPhoto[]> = {};
-      for (const row of (service.data ?? []) as PhotoRow[]) {
+      for (const row of ((service.data ?? []) as PhotoRow[]).filter(onlyPhotos)) {
         const photo = toPhoto(row);
         grouped[photo.folder] = [...(grouped[photo.folder] ?? []), photo];
       }
 
-      setFeaturedPhotos(((featured.data ?? []) as PhotoRow[]).map(toPhoto));
+      setFeaturedPhotos(((featured.data ?? []) as PhotoRow[]).filter(onlyPhotos).map(toPhoto));
       setPhotosByFolder(grouped);
       setLoading(false);
     };

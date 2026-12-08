@@ -15,6 +15,7 @@ import {
   HOME_MANAGED_SLUG,
   MANAGED_PAGES,
   allSpotsForPage,
+  isVideoFileName,
   managedPageBySlug,
   type MediaFileRecord,
 } from "@/lib/media";
@@ -90,12 +91,20 @@ const MediaLibrary = () => {
   };
 
   const handleCardClick = async (file: MediaFileRecord) => {
-    if (selectedSpot) {
+    if (isVideoFileName(file.fileName)) {
+      if (selectedSpot) {
+        setActionError("Videos cannot go into image spots — the page galleries show photos only.");
+        return;
+      }
+      if (activePage.isHome) {
+        setActionError("Only photos can be featured in the home page gallery. Videos stay in the library.");
+        return;
+      }
+    } else if (selectedSpot) {
       await assignSlot(selectedSpot.key, file.cdnUrl, selectedSpot.page);
       return;
-    }
-    // On the home page the gallery is a pool: a click adds or removes the photo.
-    if (activePage.isHome) {
+    } else if (activePage.isHome) {
+      // On the home page the gallery is a pool: a click adds or removes the photo.
       await handleToggleFeatured(file);
       return;
     }
@@ -108,6 +117,10 @@ const MediaLibrary = () => {
   };
 
   const handleToggleFeatured = async (file: MediaFileRecord) => {
+    if (isVideoFileName(file.fileName)) {
+      setActionError("Only photos can be featured in the home page gallery. Videos stay in the library.");
+      return;
+    }
     setActionError("");
     setSaving((prev) => new Set(prev).add(file.cdnUrl));
     const message = await setFeatured([file], !file.featuredHome);
@@ -121,7 +134,10 @@ const MediaLibrary = () => {
 
   const handleBulkFeatured = async (featured: boolean) => {
     const targets = files.filter(
-      (f) => selectedFiles.has(f.cdnUrl) && f.featuredHome !== featured
+      (f) =>
+        selectedFiles.has(f.cdnUrl) &&
+        f.featuredHome !== featured &&
+        !isVideoFileName(f.fileName)
     );
     if (!targets.length) {
       setSelectedFiles(new Set());

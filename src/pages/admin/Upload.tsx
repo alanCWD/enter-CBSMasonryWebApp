@@ -1,29 +1,44 @@
-import { useState, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  Upload, X, Copy, Check, CheckCircle,
-  AlertCircle, ImagePlus, Folder, Star
+  AlertCircle,
+  Check,
+  CheckCircle,
+  Copy,
+  Film,
+  GripVertical,
+  ImagePlus,
+  Star,
+  Upload,
+  X,
 } from "lucide-react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { Switch } from "@/components/ui/switch";
 import { useCategories } from "@/hooks/useCategories";
 import { useMediaSlots } from "@/hooks/useMediaSlots";
 import { servicePageForFolder, slotKeysForPage } from "@/lib/servicePages";
+import { isVideoFileName } from "@/lib/media";
 
 type FileStatus = "pending" | "uploading" | "done" | "error";
+type FileKind = "image" | "video";
 
 interface StagedFile {
   id: string;
   file: File;
+  kind: FileKind;
+  /** Object URL used for the thumbnail; images only. */
+  previewUrl?: string;
   editedName: string;
+  nameEdited: boolean;
+  /** Category the file will be stored in; empty means unsorted. */
+  folder: string;
   status: FileStatus;
   cdnUrl?: string;
   error?: string;
   copied?: boolean;
 }
 
-const slugify = (str: string) =>
-  str.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "");
+const UNSORTED = "";
 
 const getExt = (filename: string) => {
   const parts = filename.split(".");
@@ -36,93 +51,285 @@ const suggestName = (file: File, category: string, index: number) => {
   return `cbs-masonry-${category}-${num}.${ext}`;
 };
 
+const kindOf = (file: File): FileKind =>
+  file.type.startsWith("video/") || isVideoFileName(file.name) ? "video" : "image";
+
+const formatSize = (bytes: number) =>
+  bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+interface FileChipProps {
+  staged: StagedFile;
+  selected: boolean;
+  context: "tray" | "bucket";
+  onSelect: (id: string) => void;
+  onDragStart: (event: React.DragEvent, id: string) => void;
+  onRemove: (id: string) => void;
+  onUnassign: (id: string) => void;
+  onRename: (id: string, name: string) => void;
+  onCopy: (id: string, url: string) => void;
+}
+
+const FileChip = ({
+  staged,
+  selected,
+  context,
+  onSelect,
+  onDragStart,
+  onRemove,
+  onUnassign,
+  onRename,
+  onCopy,
+}: FileChipProps) => {
+  const pending = staged.status === "pending";
+
+  return (
+    <div
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect(staged.id);
+      }}
+      className={`w-[126px] rounded-md border bg-background overflow-hidden transition-all ${
+        selected ? "border-primary ring-2 ring-primary/25" : "border-border hover:border-primary/60"
+      }`}
+    >
+      {/* Thumbnail doubles as the drag handle, so the name stays editable */}
+      <div
+        draggable={pending}
+        onDragStart={(event) => onDragStart(event, staged.id)}
+        title={pending ? "Drag into a category, or click then click a category" : staged.editedName}
+        className={`relative h-[78px] bg-muted ${pending ? "cursor-grab active:cursor-grabbing" : ""}`}
+      >
+        {staged.kind === "image" && staged.previewUrl ? (
+          <img
+            src={staged.previewUrl}
+            alt=""
+            className="w-full h-full object-cover pointer-events-none"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-muted-foreground">
+            <Film className="w-5 h-5" />
+            <span className="text-[9px] font-semibold uppercase tracking-wide">Video</span>
+          </div>
+        )}
+
+        <span className="absolute top-1 left-1 px-1 rounded-sm bg-black/60 text-[8px] font-bold uppercase text-white">
+          {staged.kind === "image" ? "IMG" : "VID"}
+        </span>
+
+        {pending ? (
+          <button
+            onClick={(event) => {
+              event.stopPropagation();
+              if (context === "bucket") onUnassign(staged.id);
+              else onRemove(staged.id);
+            }}
+            title={context === "bucket" ? "Move back to unsorted" : "Remove this file"}
+            className="absolute top-1 right-1 w-4 h-4 rounded-full bg-black/60 flex items-center justify-center hover:bg-destructive transition-colors"
+          >
+            <X className="w-2.5 h-2.5 text-white" />
+          </button>
+        ) : (
+          <span className="absolute top-1 right-1">
+            {staged.status === "uploading" && (
+              <span className="block w-3.5 h-3.5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            )}
+            {staged.status === "done" && <CheckCircle className="w-3.5 h-3.5 text-primary" />}
+            {staged.status === "error" && <AlertCircle className="w-3.5 h-3.5 text-destructive" />}
+          </span>
+        )}
+      </div>
+
+      <input
+        type="text"
+        value={staged.editedName}
+        onChange={(event) => onRename(staged.id, event.target.value)}
+        onClick={(event) => event.stopPropagation()}
+        disabled={!pending}
+        title={staged.editedName}
+        className="w-full text-[9px] font-mono px-1.5 py-1 bg-background text-foreground border-t border-border focus:outline-none focus:bg-muted/40 disabled:opacity-70"
+      />
+
+      <div className="px-1.5 pb-1 flex items-center justify-between gap-1">
+        <span className="text-[9px] text-muted-foreground">{formatSize(staged.file.size)}</span>
+        {staged.status === "done" && staged.cdnUrl && (
+          <button
+            onClick={(event) => {
+              event.stopPropagation();
+              onCopy(staged.id, staged.cdnUrl!);
+            }}
+            title="Copy CDN URL"
+            className="text-muted-foreground hover:text-primary transition-colors"
+          >
+            {staged.copied ? <Check className="w-3 h-3 text-primary" /> : <Copy className="w-3 h-3" />}
+          </button>
+        )}
+      </div>
+
+      {staged.error && (
+        <p className="px-1.5 pb-1 text-[9px] text-destructive leading-snug break-words">{staged.error}</p>
+      )}
+    </div>
+  );
+};
+
 const AdminUpload = () => {
   const { categories, loading: catLoading } = useCategories();
   const { slots, assignSlot, refetch: refetchSlots } = useMediaSlots();
-  const [category, setCategory] = useState("gallery");
-  const [featureHome, setFeatureHome] = useState(false);
-  const [lastUpload, setLastUpload] = useState<{
-    count: number;
-    label: string;
-    pageTitle: string | null;
-    featured: boolean;
-    placed: number;
-    gallerySize: number;
-  } | null>(null);
+
   const [files, setFiles] = useState<StagedFile[]>([]);
-  const [dragging, setDragging] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [dropZoneActive, setDropZoneActive] = useState(false);
+  const [featureHome, setFeatureHome] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [allCopied, setAllCopied] = useState(false);
+  const [lastUpload, setLastUpload] = useState<{
+    total: number;
+    photos: number;
+    videos: number;
+    folders: string[];
+    placed: number;
+    featured: boolean;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const activeCategoryLabel = categories.find((c) => c.value === category)?.label ?? category;
-  const targetPage = servicePageForFolder(category);
-  const targetGalleryKeys = targetPage ? slotKeysForPage(targetPage).gallery : [];
-  const filledGallery = targetGalleryKeys.filter((key) => slots[key]).length;
-  const emptyGallerySpots = targetGalleryKeys.length - filledGallery;
+  const folderLabel = (value: string) =>
+    categories.find((category) => category.value === value)?.label ?? value;
 
-  const destinationText = targetPage
-    ? `${filledGallery} of ${targetGalleryKeys.length} gallery spots on the ${
-        targetPage.title
-      } page are filled${
-        emptyGallerySpots > 0
-          ? ` — the next ${emptyGallerySpots} photo${emptyGallerySpots === 1 ? "" : "s"} fill the empty spots`
-          : " — a new photo stays in the library until you swap one in"
-      }.${featureHome ? " They are also added to the home page gallery." : ""}`
-    : featureHome
-    ? "Photos are added to the home page gallery straight away."
-    : "Photos are stored in the library; place them on a page from the Media Library.";
+  /** Service page categories first, since those feed the site's pages. */
+  const orderedCategories = useMemo(
+    () =>
+      [...categories].sort((a, b) => {
+        const aPage = Boolean(servicePageForFolder(a.value));
+        const bPage = Boolean(servicePageForFolder(b.value));
+        if (aPage === bPage) return 0;
+        return aPage ? -1 : 1;
+      }),
+    [categories]
+  );
 
+  const pending = files.filter((f) => f.status === "pending");
+  const pendingCount = pending.length;
+  const unsortedCount = pending.filter((f) => !f.folder).length;
+  const doneCount = files.filter((f) => f.status === "done").length;
+  const canUpload = pendingCount > 0 && unsortedCount === 0 && !uploading;
 
-  const stageFiles = (newFiles: File[]) => {
-    const staged: StagedFile[] = newFiles.map((file, i) => ({
-      id: crypto.randomUUID(),
-      file,
-      editedName: suggestName(file, category, files.length + i),
-      status: "pending",
-    }));
-    setFiles((prev) => [...prev, ...staged]);
+  /** Adds files to the board, either unsorted or straight into a category. */
+  const stageFiles = (incoming: File[], folder = UNSORTED) => {
+    const usable = incoming.filter(
+      (file) => file.type.startsWith("image/") || file.type.startsWith("video/") || isVideoFileName(file.name)
+    );
+    if (!usable.length) return;
+
+    setFiles((prev) => {
+      const alreadyInFolder = prev.filter((f) => f.folder === folder).length;
+      const added = usable.map((file, index) => {
+        const kind = kindOf(file);
+        return {
+          id: crypto.randomUUID(),
+          file,
+          kind,
+          previewUrl: kind === "image" ? URL.createObjectURL(file) : undefined,
+          editedName: suggestName(file, folder || "unsorted", alreadyInFolder + index),
+          nameEdited: false,
+          folder,
+          status: "pending" as FileStatus,
+        };
+      });
+      return [...prev, ...added];
+    });
   };
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragging(false);
-    const dropped = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
-    stageFiles(dropped);
+  const handleDropZone = (event: React.DragEvent) => {
+    event.preventDefault();
+    setDropZoneActive(false);
+    stageFiles(Array.from(event.dataTransfer.files));
   };
 
-  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files) return;
-    stageFiles(Array.from(e.target.files));
-    e.target.value = "";
+  const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (!event.target.files) return;
+    stageFiles(Array.from(event.target.files));
+    event.target.value = "";
   };
 
-  const updateName = (id: string, newName: string) => {
-    setFiles((prev) => prev.map((f) => f.id === id ? { ...f, editedName: newName } : f));
+  /** Puts a staged file into a category, or back into the unsorted tray. */
+  const assignTo = (id: string, folder: string) => {
+    setFiles((prev) => {
+      const position = prev.filter((f) => f.id !== id && f.folder === folder).length;
+      return prev.map((f) =>
+        f.id === id && f.status === "pending"
+          ? {
+              ...f,
+              folder,
+              editedName: f.nameEdited
+                ? f.editedName
+                : suggestName(f.file, folder || "unsorted", position),
+            }
+          : f
+      );
+    });
+    setSelectedId(null);
   };
 
   const removeFile = (id: string) => {
-    setFiles((prev) => prev.filter((f) => f.id !== id));
+    setFiles((prev) => {
+      const target = prev.find((f) => f.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((f) => f.id !== id);
+    });
+    setSelectedId((current) => (current === id ? null : current));
+  };
+
+  const renameFile = (id: string, name: string) =>
+    setFiles((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, editedName: name, nameEdited: true } : f))
+    );
+
+  const handleChipDragStart = (event: React.DragEvent, id: string) => {
+    event.dataTransfer.setData("text/plain", id);
+    event.dataTransfer.effectAllowed = "move";
+    setSelectedId(id);
+  };
+
+  const handleBucketDrop = (event: React.DragEvent, folder: string) => {
+    event.preventDefault();
+    // Files dragged in from the computer land directly in this category.
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    if (dropped.length) {
+      stageFiles(dropped, folder);
+      setDragOverFolder(null);
+      return;
+    }
+    const id = event.dataTransfer.getData("text/plain") || selectedId;
+    if (id) assignTo(id, folder);
+    setDragOverFolder(null);
+  };
+
+  const handleBucketClick = (folder: string) => {
+    if (selectedId) assignTo(selectedId, folder);
   };
 
   const uploadAll = async () => {
-    const pending = files.filter((f) => f.status === "pending");
-    if (!pending.length) return;
+    if (!canUpload) return;
     setUploading(true);
 
-    // Photos go to Bunny.net first; then they fill the page's empty gallery spots in order.
-    const freeSlots = targetPage ? slotKeysForPage(targetPage).gallery.filter((key) => !slots[key]) : [];
+    // Empty gallery spots, tracked per category so a mixed batch still fills pages correctly.
+    const freeSlotsByFolder = new Map<string, string[]>();
+    const uploaded: StagedFile[] = [];
     let placed = 0;
+    const foldersUsed = new Set<string>();
 
     for (const staged of pending) {
-      setFiles((prev) => prev.map((f) => f.id === staged.id ? { ...f, status: "uploading" } : f));
+      setFiles((prev) =>
+        prev.map((f) => (f.id === staged.id ? { ...f, status: "uploading" } : f))
+      );
 
       try {
         const formData = new FormData();
         formData.append("file", staged.file);
         formData.append("fileName", staged.editedName);
-        formData.append("folder", category);
-        formData.append("featuredHome", String(featureHome));
+        formData.append("folder", staged.folder);
+        formData.append("featuredHome", String(featureHome && staged.kind === "image"));
 
         const { data, error } = await supabase.functions.invoke("bunny-upload", { body: formData });
 
@@ -130,38 +337,56 @@ const AdminUpload = () => {
           throw new Error(error?.message || data?.error || "Upload failed");
         }
 
-        setFiles((prev) => prev.map((f) =>
-          f.id === staged.id ? { ...f, status: "done", cdnUrl: data.cdnUrl } : f
-        ));
+        setFiles((prev) =>
+          prev.map((f) => (f.id === staged.id ? { ...f, status: "done", cdnUrl: data.cdnUrl } : f))
+        );
+        foldersUsed.add(staged.folder);
+        uploaded.push(staged);
 
-        const slotKey = freeSlots.shift();
-        if (slotKey && targetPage) {
-          await assignSlot(slotKey, data.cdnUrl, targetPage.slug);
+        if (staged.kind === "video") continue;
+
+        const page = servicePageForFolder(staged.folder);
+        if (!page) continue;
+
+        if (!freeSlotsByFolder.has(staged.folder)) {
+          freeSlotsByFolder.set(
+            staged.folder,
+            slotKeysForPage(page).gallery.filter((key) => !slots[key])
+          );
+        }
+        const slotKey = freeSlotsByFolder.get(staged.folder)!.shift();
+        if (slotKey) {
+          await assignSlot(slotKey, data.cdnUrl, page.slug);
           placed += 1;
         }
       } catch (err) {
-        setFiles((prev) => prev.map((f) =>
-          f.id === staged.id ? { ...f, status: "error", error: String(err) } : f
-        ));
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.id === staged.id ? { ...f, status: "error", error: String(err) } : f
+          )
+        );
       }
     }
 
-    if (targetPage) await refetchSlots();
+    await refetchSlots();
     setLastUpload({
-      count: pending.length,
-      label: activeCategoryLabel,
-      pageTitle: targetPage?.title ?? null,
-      featured: featureHome,
+      total: uploaded.length,
+      photos: uploaded.filter((f) => f.kind === "image").length,
+      videos: uploaded.filter((f) => f.kind === "video").length,
+      folders: [...foldersUsed].map(folderLabel),
       placed,
-      gallerySize: targetPage ? slotKeysForPage(targetPage).gallery.length : 0,
+      featured: featureHome,
     });
     setUploading(false);
   };
 
   const copyUrl = async (id: string, url: string) => {
     await navigator.clipboard.writeText(url);
-    setFiles((prev) => prev.map((f) => f.id === id ? { ...f, copied: true } : f));
-    setTimeout(() => setFiles((prev) => prev.map((f) => f.id === id ? { ...f, copied: false } : f)), 2000);
+    setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, copied: true } : f)));
+    setTimeout(
+      () => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, copied: false } : f))),
+      2000
+    );
   };
 
   const copyAllUrls = async () => {
@@ -171,29 +396,21 @@ const AdminUpload = () => {
     setTimeout(() => setAllCopied(false), 2000);
   };
 
-  const pendingCount = files.filter((f) => f.status === "pending").length;
-  const doneCount = files.filter((f) => f.status === "done").length;
+  const unsortedFiles = pending.filter((f) => !f.folder);
 
   return (
     <AdminLayout>
-      <div className="mx-auto max-w-[960px] px-6 py-8 space-y-6">
-
-        {/* Category + controls row */}
-        <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
-          <div className="flex items-center gap-2.5 flex-1">
-            <Folder className="w-4 h-4 text-primary flex-shrink-0" />
-            <label className="text-sm font-medium text-foreground whitespace-nowrap">Category:</label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              disabled={catLoading}
-              className="flex-1 text-sm border border-border rounded px-3 py-2 bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary disabled:opacity-60"
-            >
-              {categories.map((c) => (
-                <option key={c.value} value={c.value}>{c.label}</option>
-              ))}
-            </select>
+      <div className="mx-auto max-w-[1100px] px-6 py-8 space-y-6">
+        {/* Header + actions */}
+        <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+          <div>
+            <h1 className="text-base font-bold text-foreground">Upload photos &amp; videos</h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Drop a batch in, then drag each file into a category. Files go to Bunny.net under
+              that category.
+            </p>
           </div>
+          <div className="flex-1" />
           <div className="flex gap-2">
             {doneCount > 0 && (
               <button
@@ -207,26 +424,34 @@ const AdminUpload = () => {
             {pendingCount > 0 && (
               <button
                 onClick={uploadAll}
-                disabled={uploading}
-                className="flex items-center gap-1.5 px-5 py-2 text-xs font-bold uppercase tracking-wide bg-primary text-primary-foreground rounded-sm hover:bg-primary/90 disabled:opacity-60 transition-all"
+                disabled={!canUpload}
+                title={unsortedCount ? "Sort every file into a category first" : undefined}
+                className="flex items-center gap-1.5 px-5 py-2 text-xs font-bold uppercase tracking-wide bg-primary text-primary-foreground rounded-sm hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
-                {uploading
-                  ? <div className="w-3.5 h-3.5 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
-                  : <Upload className="w-3.5 h-3.5" />}
-                Upload {pendingCount} file{pendingCount !== 1 ? "s" : ""}
+                {uploading ? (
+                  <div className="w-3.5 h-3.5 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                {unsortedCount > 0
+                  ? `Sort ${unsortedCount} file${unsortedCount !== 1 ? "s" : ""} first`
+                  : `Upload ${pendingCount} file${pendingCount !== 1 ? "s" : ""}`}
               </button>
             )}
           </div>
         </div>
 
-        {/* Where these photos will show up */}
+        {/* Home page gallery option */}
         <div className="flex items-start gap-3 rounded border border-border bg-card px-4 py-3">
           <Star className={`w-4 h-4 flex-shrink-0 mt-0.5 ${featureHome ? "text-primary" : "text-muted-foreground"}`} />
           <div className="flex-1 min-w-0">
             <label htmlFor="feature-home" className="block text-sm font-medium text-foreground cursor-pointer">
-              Also show in the home page gallery
+              Also show these photos in the home page gallery
             </label>
-            <p className="text-xs text-muted-foreground mt-0.5">{destinationText}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Applies to every photo in the batch. Videos are stored in the library and are not
+              added to the galleries.
+            </p>
           </div>
           <Switch
             id="feature-home"
@@ -237,130 +462,204 @@ const AdminUpload = () => {
         </div>
 
         {/* Result of the last upload */}
-        {doneCount > 0 && !uploading && lastUpload && (
+        {lastUpload && lastUpload.total > 0 && !uploading && (
           <div className="rounded border border-primary/30 bg-primary/5 px-4 py-3 flex items-start gap-2.5">
             <CheckCircle className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
             <p className="text-xs text-foreground leading-relaxed">
-              {lastUpload.count} photo{lastUpload.count !== 1 ? "s" : ""} uploaded to{" "}
-              <strong className="font-semibold">{lastUpload.label}</strong>.{" "}
-              {lastUpload.pageTitle ? (
-                <>
-                  {lastUpload.placed > 0
-                    ? `${lastUpload.placed} filled empty gallery spots on the ${lastUpload.pageTitle} page.`
-                    : `The ${lastUpload.pageTitle} gallery already holds its ${lastUpload.gallerySize} photos.`}
-                  {lastUpload.count - lastUpload.placed > 0
-                    ? ` The other ${lastUpload.count - lastUpload.placed} are in the library — open the Media Library to place or swap them.`
-                    : ""}
-                </>
-              ) : (
-                "They are stored in the library — place them on a page from the Media Library."
-              )}
-              {lastUpload.featured ? " They are also in the home page gallery." : ""}
+              {lastUpload.total} file{lastUpload.total !== 1 ? "s" : ""} uploaded
+              {lastUpload.folders.length ? ` to ${lastUpload.folders.join(", ")}` : ""}
+              {lastUpload.videos > 0
+                ? ` — ${lastUpload.photos} photo${lastUpload.photos === 1 ? "" : "s"} and ${lastUpload.videos} video${
+                    lastUpload.videos === 1 ? "" : "s"
+                  }.`
+                : "."}
+              {lastUpload.placed > 0
+                ? ` ${lastUpload.placed} photo${lastUpload.placed === 1 ? "" : "s"} filled empty gallery spots.`
+                : ""}
+              {lastUpload.photos - lastUpload.placed > 0
+                ? ` ${lastUpload.photos - lastUpload.placed} stayed in the library — place them from the Media Library.`
+                : ""}
+              {lastUpload.videos > 0
+                ? " Videos live in the library only; the page galleries show photos."
+                : ""}
+              {lastUpload.featured && lastUpload.photos > 0
+                ? " The photos are also in the home page gallery."
+                : ""}
             </p>
           </div>
         )}
 
         {/* Drop zone */}
         <div
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={handleDrop}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDropZoneActive(true);
+          }}
+          onDragLeave={() => setDropZoneActive(false)}
+          onDrop={handleDropZone}
           onClick={() => fileInputRef.current?.click()}
-          className={`border-2 border-dashed rounded-lg flex flex-col items-center justify-center py-14 cursor-pointer transition-all ${
-            dragging
+          className={`border-2 border-dashed rounded-lg flex flex-col items-center justify-center py-10 cursor-pointer transition-all ${
+            dropZoneActive
               ? "border-primary bg-primary/5"
-              : "border-border bg-background hover:border-primary/50 hover:bg-primary/3"
+              : "border-border bg-background hover:border-primary/50"
           }`}
         >
-          <ImagePlus className={`w-10 h-10 mb-3 transition-colors ${dragging ? "text-primary" : "text-muted-foreground"}`} />
+          <ImagePlus
+            className={`w-9 h-9 mb-3 transition-colors ${
+              dropZoneActive ? "text-primary" : "text-muted-foreground"
+            }`}
+          />
           <p className="text-sm font-medium text-foreground mb-1">
-            {dragging ? "Drop images here" : "Drag & drop images, or click to browse"}
+            {dropZoneActive ? "Drop files here" : "Drag & drop photos and videos, or click to browse"}
           </p>
-          <p className="text-xs text-muted-foreground">JPG, PNG, WebP — multiple files supported</p>
+          <p className="text-xs text-muted-foreground">
+            JPG, PNG, WebP, MP4, WebM, MOV — multiple files supported
+          </p>
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
             multiple
             className="hidden"
             onChange={handleFileInput}
           />
         </div>
 
-        {/* File list */}
+        {/* Sorting board */}
         {files.length > 0 && (
-          <div className="bg-background border border-border rounded overflow-hidden">
-            <div className="px-4 py-3 border-b border-border bg-card">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                {files.length} file{files.length !== 1 ? "s" : ""} staged
-              </span>
-            </div>
-            <div className="divide-y divide-border">
-              {files.map((f) => (
-                <div key={f.id} className="flex items-center gap-3 px-4 py-3">
-                  {/* Thumb */}
-                  <div className="w-10 h-10 rounded border border-border flex-shrink-0 overflow-hidden bg-muted">
-                    <img
-                      src={URL.createObjectURL(f.file)}
-                      alt=""
-                      className="w-full h-full object-cover"
+          <div className="space-y-4">
+            {/* Unsorted tray — also a drop target to move files back out of a category */}
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragOverFolder(UNSORTED);
+              }}
+              onDragLeave={() => setDragOverFolder(null)}
+              onDrop={(event) => handleBucketDrop(event, UNSORTED)}
+              onClick={() => handleBucketClick(UNSORTED)}
+              className={`rounded-lg border-2 border-dashed p-3 transition-colors ${
+                dragOverFolder === UNSORTED ? "border-primary bg-primary/5" : "border-border bg-card/40"
+              }`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Unsorted{" "}
+                  <span className={unsortedCount ? "text-primary" : ""}>({unsortedCount})</span>
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  {selectedId ? "Now click a category below" : "Drag a file into a category, or click it first"}
+                </span>
+              </div>
+
+              {unsortedFiles.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground/80 py-3 text-center">
+                  {pendingCount === 0 ? "Nothing waiting — add more files above." : "Every file has a category."}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {unsortedFiles.map((staged) => (
+                    <FileChip
+                      key={staged.id}
+                      staged={staged}
+                      selected={selectedId === staged.id}
+                      context="tray"
+                      onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+                      onDragStart={handleChipDragStart}
+                      onRemove={removeFile}
+                      onUnassign={(id) => assignTo(id, UNSORTED)}
+                      onRename={renameFile}
+                      onCopy={copyUrl}
                     />
-                  </div>
-
-                  {/* Name editor */}
-                  <div className="flex-1 min-w-0">
-                    <input
-                      type="text"
-                      value={f.editedName}
-                      onChange={(e) => updateName(f.id, e.target.value)}
-                      disabled={f.status !== "pending"}
-                      className="w-full text-xs border border-border rounded px-2.5 py-1.5 bg-background text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary/40 focus:border-primary disabled:opacity-60 disabled:bg-muted"
-                    />
-                    {f.cdnUrl && (
-                      <div className="text-[11px] text-primary mt-1 truncate font-mono">{f.cdnUrl}</div>
-                    )}
-                    {f.error && (
-                      <div className="text-[11px] text-destructive mt-1">{f.error}</div>
-                    )}
-                  </div>
-
-                  {/* Size */}
-                  <span className="text-[11px] text-muted-foreground flex-shrink-0 w-14 text-right">
-                    {(f.file.size / 1024).toFixed(0)} KB
-                  </span>
-
-                  {/* Status / actions */}
-                  <div className="flex-shrink-0 w-8 flex justify-center">
-                    {f.status === "pending" && (
-                      <button
-                        onClick={() => removeFile(f.id)}
-                        className="text-muted-foreground hover:text-destructive transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                    {f.status === "uploading" && (
-                      <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                    )}
-                    {f.status === "done" && f.cdnUrl && (
-                      <button
-                        onClick={() => copyUrl(f.id, f.cdnUrl!)}
-                        className="text-muted-foreground hover:text-primary transition-colors"
-                        title="Copy CDN URL"
-                      >
-                        {f.copied ? <Check className="w-4 h-4 text-primary" /> : <Copy className="w-4 h-4" />}
-                      </button>
-                    )}
-                    {f.status === "done" && (
-                      <CheckCircle className="w-4 h-4 text-primary ml-1" />
-                    )}
-                    {f.status === "error" && (
-                      <AlertCircle className="w-4 h-4 text-destructive" />
-                    )}
-                  </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
+
+            {/* Category buckets */}
+            {catLoading ? (
+              <div className="flex items-center justify-center h-20">
+                <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                {orderedCategories.map((category) => {
+                  const inCategory = files.filter((f) => f.folder === category.value);
+                  const isTarget = dragOverFolder === category.value;
+                  const page = servicePageForFolder(category.value);
+
+                  return (
+                    <div
+                      key={category.value}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        setDragOverFolder(category.value);
+                      }}
+                      onDragLeave={() => setDragOverFolder(null)}
+                      onDrop={(event) => handleBucketDrop(event, category.value)}
+                      onClick={() => handleBucketClick(category.value)}
+                      className={`rounded-lg border p-2.5 transition-all ${
+                        isTarget
+                          ? "border-primary ring-2 ring-primary/20 bg-primary/5"
+                          : selectedId
+                          ? "border-border hover:border-primary/60 cursor-pointer"
+                          : "border-border"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-[11px] font-semibold text-foreground truncate">
+                          {category.label}
+                        </span>
+                        <span className="flex items-center gap-1.5 flex-shrink-0">
+                          {page && (
+                            <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary">
+                              Page
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-sm ${
+                              inCategory.length ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {inCategory.length}
+                          </span>
+                        </span>
+                      </div>
+
+                      {inCategory.length === 0 ? (
+                        <div className="min-h-[62px] rounded border border-dashed border-border/70 flex items-center justify-center">
+                          <span className="text-[10px] text-muted-foreground/70">
+                            {selectedId ? "Click to drop here" : "Drop files here"}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {inCategory.map((staged) => (
+                            <FileChip
+                              key={staged.id}
+                              staged={staged}
+                              selected={selectedId === staged.id}
+                              context="bucket"
+                              onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+                              onDragStart={handleChipDragStart}
+                              onRemove={removeFile}
+                              onUnassign={(id) => assignTo(id, UNSORTED)}
+                              onRename={renameFile}
+                              onCopy={copyUrl}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+              <GripVertical className="w-3.5 h-3.5" />
+              Drag by a thumbnail to move a file between categories — or click a file, then click a
+              category. The name under each thumbnail becomes the file name in Bunny.net.
+            </p>
           </div>
         )}
       </div>

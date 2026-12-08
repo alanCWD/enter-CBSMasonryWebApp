@@ -1,5 +1,5 @@
-import { Check, CheckCircle, FolderInput, Star } from "lucide-react";
-import { HOME_PAGE_LABEL } from "@/lib/media";
+import { Check, CheckCircle, Film, FolderInput, Star } from "lucide-react";
+import { HOME_PAGE_LABEL, isVideoFileName } from "@/lib/media";
 import type { MediaInventoryProps } from "./inventoryProps";
 
 const ImageGrid = ({
@@ -24,6 +24,7 @@ const ImageGrid = ({
           ...(pagesByPhoto.get(file.cdnUrl) ?? []),
           ...(file.featuredHome ? [HOME_PAGE_LABEL] : []),
         ];
+        const isVideo = isVideoFileName(file.fileName);
         const isSelected = selected.has(file.cdnUrl);
         const isSaving = saving.has(file.cdnUrl);
 
@@ -41,14 +42,21 @@ const ImageGrid = ({
               style={{ aspectRatio: "1" }}
               onClick={() => onCardClick(file)}
             >
-              <img
-                src={file.cdnUrl}
-                alt={file.fileName}
-                className="w-full h-full object-cover"
-                crossOrigin="anonymous"
-                loading="lazy"
-                decoding="async"
-              />
+              {isVideo ? (
+                <div className="w-full h-full bg-muted flex flex-col items-center justify-center gap-1 text-muted-foreground">
+                  <Film className="w-5 h-5" />
+                  <span className="text-[9px] font-semibold uppercase tracking-wide">Video</span>
+                </div>
+              ) : (
+                <img
+                  src={file.cdnUrl}
+                  alt={file.fileName}
+                  className="w-full h-full object-cover"
+                  crossOrigin="anonymous"
+                  loading="lazy"
+                  decoding="async"
+                />
+              )}
 
               {/* Multi-select */}
               <button
