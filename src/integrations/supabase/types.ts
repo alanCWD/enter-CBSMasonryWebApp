@@ -3183,6 +3183,7 @@ export type Database = {
       }
       review_sync_status: {
         Row: {
+          average_rating: number | null
           is_automatic: boolean
           label: string
           last_message: string | null
@@ -3191,9 +3192,11 @@ export type Database = {
           location_names: Json
           profile_url: string | null
           source: string
+          total_reviews: number | null
           updated_at: string
         }
         Insert: {
+          average_rating?: number | null
           is_automatic?: boolean
           label: string
           last_message?: string | null
@@ -3202,9 +3205,11 @@ export type Database = {
           location_names?: Json
           profile_url?: string | null
           source: string
+          total_reviews?: number | null
           updated_at?: string
         }
         Update: {
+          average_rating?: number | null
           is_automatic?: boolean
           label?: string
           last_message?: string | null
@@ -3213,6 +3218,7 @@ export type Database = {
           location_names?: Json
           profile_url?: string | null
           source?: string
+          total_reviews?: number | null
           updated_at?: string
         }
         Relationships: []

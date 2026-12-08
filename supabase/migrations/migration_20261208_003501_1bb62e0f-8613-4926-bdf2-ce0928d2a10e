@@ -1,0 +1,8 @@
+-- Re-hold the two automatic reviews that the previous sync build mistakenly re-published.
+-- Same rule as before: 1-2 star reviews from the automatic sources wait for the admin.
+update public.site_reviews
+set is_published = false,
+    updated_at = now()
+where is_published = true
+  and rating < 3
+  and external_id not like 'manual-%';

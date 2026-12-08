@@ -21,6 +21,9 @@ export interface ReviewSourceStatus {
   last_synced_at: string | null;
   last_status: string;
   last_message: string | null;
+  /** Google's own profile figures: what customers see on Search and Maps. */
+  average_rating: number | null;
+  total_reviews: number | null;
 }
 
 const SYNC_FUNCTION = "reviews-sync-f343895172b5";
@@ -49,10 +52,10 @@ export const useReviews = () => {
         .select("id, source, author_name, rating, body, reviewed_at, source_url")
         .eq("is_published", true)
         .order("reviewed_at", { ascending: false })
-        .limit(60),
+        .limit(300),
       supabase
         .from("review_sync_status")
-        .select("source, label, profile_url, is_automatic, last_synced_at, last_status, last_message")
+        .select("source, label, profile_url, is_automatic, last_synced_at, last_status, last_message, average_rating, total_reviews")
         .order("source"),
     ]);
 

@@ -166,6 +166,14 @@ const ReviewsAdmin = () => {
                 {status.is_automatic ? "Last sync" : "Last checked"}:{" "}
                 <span className="text-foreground">{formatDateTime(status.last_synced_at)}</span>
               </p>
+              {status.average_rating != null && status.total_reviews != null && (
+                <p className="text-[11px] text-muted-foreground">
+                  Profile:{" "}
+                  <span className="text-foreground">
+                    {Number(status.average_rating).toFixed(1)} · {status.total_reviews} reviews
+                  </span>
+                </p>
+              )}
               <p className="text-[11px] text-muted-foreground">
                 On site:{" "}
                 <span className="text-foreground">

@@ -94,6 +94,18 @@ const Reviews = () => {
 
   const updatedLabel = googleStatus?.last_synced_at ? formatDate(googleStatus.last_synced_at) : "";
 
+  // The headline mirrors the Google Business Profile itself (e.g. 4.9 from 95 reviews) rather
+  // than an average of the subset of reviews we have fetched.
+  const googleRating = googleStatus?.average_rating != null ? Number(googleStatus.average_rating) : null;
+  const googleTotal = googleStatus?.total_reviews ?? null;
+  const hasGoogleAggregate = googleRating !== null && googleTotal !== null;
+  const headlineRating = hasGoogleAggregate ? googleRating : average;
+  const headlineCaption = hasGoogleAggregate
+    ? `${googleTotal} Google reviews`
+    : reviews.length
+    ? `${reviews.length} review${reviews.length === 1 ? "" : "s"} on the site`
+    : "Reviews loading";
+
   return (
     <section id="reviews" className="py-20 bg-card">
       <div className="mx-auto px-6 md:px-10 max-w-[1280px]">
@@ -111,7 +123,7 @@ const Reviews = () => {
           {/* Rating summary */}
           <div className="flex items-center gap-4 px-5 py-4 rounded border border-border bg-background flex-shrink-0">
             <div className="text-4xl font-extrabold text-foreground leading-none">
-              {average === null ? "—" : average.toFixed(1)}
+              {headlineRating === null ? "—" : headlineRating.toFixed(1)}
             </div>
             <div className="flex flex-col gap-1">
               <div className="flex gap-0.5">
@@ -119,19 +131,19 @@ const Reviews = () => {
                   <Star
                     key={star}
                     className={`w-4 h-4 ${
-                      average !== null && star <= Math.round(average)
+                      headlineRating !== null && star <= Math.round(headlineRating)
                         ? "fill-yellow-400 text-yellow-400"
                         : "text-border"
                     }`}
                   />
                 ))}
               </div>
-              <span className="text-xs text-muted-foreground">
-                {reviews.length ? `${reviews.length} review${reviews.length === 1 ? "" : "s"} on the site` : "Reviews loading"}
+              <span className="text-xs text-muted-foreground">{headlineCaption}</span>
+              <span className="text-[11px] text-muted-foreground/80">
+                {hasGoogleAggregate ? `${reviews.length} shown here` : ""}
+                {hasGoogleAggregate && updatedLabel ? " · " : ""}
+                {updatedLabel ? `synced ${updatedLabel}` : ""}
               </span>
-              {updatedLabel && (
-                <span className="text-[11px] text-muted-foreground/80">Synced {updatedLabel}</span>
-              )}
             </div>
           </div>
         </div>
@@ -262,18 +274,24 @@ const Reviews = () => {
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <div className="flex gap-2">
-                  {Array.from({ length: totalPages }).map((_, index) => (
-                    <button
-                      key={index}
-                      onClick={() => setPage(index)}
-                      aria-label={`Reviews page ${index + 1}`}
-                      className={`h-1.5 rounded-full transition-all duration-200 border-none ${
-                        index === currentPage ? "w-6 bg-primary" : "w-1.5 bg-border hover:bg-muted-foreground"
-                      }`}
-                    />
-                  ))}
-                </div>
+                {totalPages <= 7 ? (
+                  <div className="flex gap-2">
+                    {Array.from({ length: totalPages }).map((_, index) => (
+                      <button
+                        key={index}
+                        onClick={() => setPage(index)}
+                        aria-label={`Reviews page ${index + 1}`}
+                        className={`h-1.5 rounded-full transition-all duration-200 border-none ${
+                          index === currentPage ? "w-6 bg-primary" : "w-1.5 bg-border hover:bg-muted-foreground"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-semibold text-muted-foreground px-2">
+                    Page {currentPage + 1} of {totalPages}
+                  </span>
+                )}
                 <button
                   onClick={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
                   disabled={currentPage === totalPages - 1}

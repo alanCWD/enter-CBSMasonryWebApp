@@ -1,0 +1,5 @@
+-- Google returns the profile's own rating summary, which is what customers see on Search and Maps.
+-- Store it so the site can show "4.9 from 95 reviews" instead of an average of the fetched page.
+alter table public.review_sync_status
+  add column if not exists average_rating numeric(2,1),
+  add column if not exists total_reviews integer;

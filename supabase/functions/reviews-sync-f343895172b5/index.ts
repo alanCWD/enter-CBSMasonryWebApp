@@ -32,6 +32,7 @@ const FACEBOOK_TTL_MS = 24 * 60 * 60 * 1000;
 
 const MAX_LOCATIONS = 5;
 const REVIEWS_PER_LOCATION = 50;
+const GOOGLE_MAX_PAGES = 3;
 const MANUAL_SOURCES = ["facebook", "bbb"] as const;
 
 const json = (body: unknown, status = 200) =>
@@ -367,7 +368,19 @@ async function storeRows(
   const fresh = rows
     .filter((row) => !known.has(row.external_id))
     .map((row) => ({ ...row, is_published: row.rating >= AUTO_PUBLISH_MIN_RATING }));
-  const updates = rows.filter((row) => known.has(row.external_id));
+  // Visibility is left exactly as the admin set it, so no is_published column is sent here.
+  const updates = rows
+    .filter((row) => known.has(row.external_id))
+    .map((row) => ({
+      source: row.source,
+      external_id: row.external_id,
+      author_name: row.author_name,
+      rating: row.rating,
+      body: row.body,
+      reviewed_at: row.reviewed_at,
+      source_url: row.source_url,
+      updated_at: row.updated_at,
+    }));
 
   for (const batch of [fresh, updates]) {
     if (!batch.length) continue;
@@ -415,22 +428,37 @@ async function syncGoogle(
   const responseKeys = new Set<string>();
   let returned = 0;
   let itemFields: string[] = [];
+  let googleRating: number | null = null;
+  let googleTotal: number | null = null;
 
   for (const locationName of locations) {
-    const reviews = await callOperation(token, OP_REVIEWS, {
-      location_name: locationName,
-      page_size: REVIEWS_PER_LOCATION,
-      order_by: "updateTime desc",
-    });
+    let cursor: string | undefined;
 
-    if (reviews && typeof reviews === "object") {
-      for (const key of Object.keys(reviews as object)) responseKeys.add(key);
+    for (let page = 0; page < GOOGLE_MAX_PAGES; page += 1) {
+      const reviews = await callOperation(token, OP_REVIEWS, {
+        location_name: locationName,
+        page_size: REVIEWS_PER_LOCATION,
+        order_by: "updateTime desc",
+        ...(cursor ? { cursor } : {}),
+      });
+
+      const record = reviews && typeof reviews === "object" ? (reviews as Record<string, unknown>) : {};
+      for (const key of Object.keys(record)) responseKeys.add(key);
+
+      // Google's own headline figures for the profile, not an average of the page we fetched.
+      const apiRating = Number(record.average_rating ?? record.averageRating);
+      if (Number.isFinite(apiRating) && apiRating > 0) googleRating = apiRating;
+      const apiTotal = Number(record.total_review_count ?? record.totalReviewCount);
+      if (Number.isFinite(apiTotal) && apiTotal > 0) googleTotal = Math.trunc(apiTotal);
+
+      const items = findReviewItems(reviews);
+      returned += items.length;
+      if (!itemFields.length && items[0]) itemFields = Object.keys(items[0]).slice(0, 24);
+      rows.push(...googleRows(items, locationName, status?.profile_url ?? null));
+
+      cursor = text(record.next_cursor ?? record.nextCursor) || undefined;
+      if (!cursor) break;
     }
-
-    const items = findReviewItems(reviews);
-    returned += items.length;
-    if (!itemFields.length && items[0]) itemFields = Object.keys(items[0]).slice(0, 24);
-    rows.push(...googleRows(items, locationName, status?.profile_url ?? null));
   }
 
   const storeError = await storeRows(supabase, rows);
@@ -458,6 +486,8 @@ async function syncGoogle(
     last_status: "ok",
     last_message: message,
     is_automatic: true,
+    average_rating: googleRating,
+    total_reviews: googleTotal,
   });
 
   return { source: "google", synced: true, stored: rows.length, returned, message };
@@ -571,7 +601,7 @@ Deno.serve(async (req) => {
     if (action === "status") {
       const { data, error } = await supabase
         .from("review_sync_status")
-        .select("source, label, profile_url, is_automatic, last_synced_at, last_status, last_message");
+        .select("source, label, profile_url, is_automatic, last_synced_at, last_status, last_message, average_rating, total_reviews");
       if (error) return json({ error: "Could not read the review sync status.", detail: error.message }, 500);
       return json({ status: data ?? [] });
     }
