@@ -1,0 +1,4 @@
+-- Remove the single mirror row created a moment ago by the anonymous-write check.
+-- It is a test artifact, not a photo you uploaded: the file itself stays untouched in Bunny.net.
+DELETE FROM media_files
+WHERE cdn_url = 'https://cbs-masonry.b-cdn.net/chimney/cbs-masonry-natural-rock-33.webp';

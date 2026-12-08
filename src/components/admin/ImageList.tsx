@@ -1,5 +1,5 @@
 import { Check, CheckCircle, FolderInput, Star } from "lucide-react";
-import { pagesForFile } from "@/lib/media";
+import { HOME_PAGE_LABEL } from "@/lib/media";
 import type { MediaInventoryProps } from "./inventoryProps";
 
 const PageBadges = ({ pages, compact = false }: { pages: string[]; compact?: boolean }) => (
@@ -29,6 +29,7 @@ const PageBadges = ({ pages, compact = false }: { pages: string[]; compact?: boo
 const ImageList = ({
   files,
   categories,
+  pagesByPhoto,
   slotSelected,
   selected,
   saving,
@@ -63,7 +64,10 @@ const ImageList = ({
         </thead>
         <tbody className="divide-y divide-border">
           {files.map((file) => {
-            const pages = pagesForFile(file.folder, file.featuredHome);
+            const pages = [
+              ...(pagesByPhoto.get(file.cdnUrl) ?? []),
+              ...(file.featuredHome ? [HOME_PAGE_LABEL] : []),
+            ];
             const isSelected = selected.has(file.cdnUrl);
             const isSaving = saving.has(file.cdnUrl);
 

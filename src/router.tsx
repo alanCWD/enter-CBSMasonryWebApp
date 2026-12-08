@@ -5,6 +5,7 @@ import AdminUpload from "./pages/admin/Upload";
 import MediaLibrary from "./pages/admin/MediaLibrary";
 import ReviewsAdmin from "./pages/admin/ReviewsAdmin";
 import NotFound from "./pages/NotFound";
+import { Navigate } from "react-router-dom";
 import { SERVICE_PAGES } from "./lib/servicePages";
 
 export const routers = [
@@ -19,6 +20,11 @@ export const routers = [
       name: page.slug,
       element: <ServicePage slug={page.slug} />,
     })),
+    {
+      path: "/admin",
+      name: 'admin',
+      element: <Navigate to="/admin/media" replace />,
+    },
     {
       path: "/admin/login",
       name: 'admin-login',

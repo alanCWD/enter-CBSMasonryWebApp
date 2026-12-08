@@ -1,10 +1,11 @@
 import { Check, CheckCircle, FolderInput, Star } from "lucide-react";
-import { pagesForFile } from "@/lib/media";
+import { HOME_PAGE_LABEL } from "@/lib/media";
 import type { MediaInventoryProps } from "./inventoryProps";
 
 const ImageGrid = ({
   files,
   categories,
+  pagesByPhoto,
   slotSelected,
   selected,
   saving,
@@ -19,7 +20,10 @@ const ImageGrid = ({
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
       {files.map((file) => {
-        const pages = pagesForFile(file.folder, file.featuredHome);
+        const pages = [
+          ...(pagesByPhoto.get(file.cdnUrl) ?? []),
+          ...(file.featuredHome ? [HOME_PAGE_LABEL] : []),
+        ];
         const isSelected = selected.has(file.cdnUrl);
         const isSaving = saving.has(file.cdnUrl);
 

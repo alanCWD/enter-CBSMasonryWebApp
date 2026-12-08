@@ -49,16 +49,24 @@ export interface ServicePageDef {
   card: { blurb: string };
 }
 
+/** How many photos a service page gallery holds. Each spot can be swapped for another photo. */
+export const SERVICE_GALLERY_SIZE = 8;
+
 export interface ServiceSlotKeys {
   hero: string;
+  feature: string;
   before: string;
   after: string;
+  /** Ordered gallery spots, always SERVICE_GALLERY_SIZE long. */
+  gallery: string[];
 }
 
 export const slotKeysForPage = (page: ServicePageDef): ServiceSlotKeys => ({
   hero: `${page.slug}-hero`,
+  feature: `${page.slug}-feature`,
   before: `${page.slug}-before`,
   after: `${page.slug}-after`,
+  gallery: Array.from({ length: SERVICE_GALLERY_SIZE }, (_, i) => `${page.slug}-gallery-${i + 1}`),
 });
 
 /** The AquaPave cross-section drawing, kept from the original AquaPave page. */

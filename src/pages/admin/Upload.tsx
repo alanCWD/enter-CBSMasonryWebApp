@@ -7,7 +7,8 @@ import {
 import AdminLayout from "@/components/admin/AdminLayout";
 import { Switch } from "@/components/ui/switch";
 import { useCategories } from "@/hooks/useCategories";
-import { servicePageForFolder } from "@/lib/servicePages";
+import { useMediaSlots } from "@/hooks/useMediaSlots";
+import { servicePageForFolder, slotKeysForPage } from "@/lib/servicePages";
 
 type FileStatus = "pending" | "uploading" | "done" | "error";
 
@@ -37,9 +38,17 @@ const suggestName = (file: File, category: string, index: number) => {
 
 const AdminUpload = () => {
   const { categories, loading: catLoading } = useCategories();
+  const { slots, assignSlot, refetch: refetchSlots } = useMediaSlots();
   const [category, setCategory] = useState("gallery");
   const [featureHome, setFeatureHome] = useState(false);
-  const [lastUpload, setLastUpload] = useState<{ count: number; label: string; pageTitle: string | null; featured: boolean } | null>(null);
+  const [lastUpload, setLastUpload] = useState<{
+    count: number;
+    label: string;
+    pageTitle: string | null;
+    featured: boolean;
+    placed: number;
+    gallerySize: number;
+  } | null>(null);
   const [files, setFiles] = useState<StagedFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -48,14 +57,22 @@ const AdminUpload = () => {
 
   const activeCategoryLabel = categories.find((c) => c.value === category)?.label ?? category;
   const targetPage = servicePageForFolder(category);
+  const targetGalleryKeys = targetPage ? slotKeysForPage(targetPage).gallery : [];
+  const filledGallery = targetGalleryKeys.filter((key) => slots[key]).length;
+  const emptyGallerySpots = targetGalleryKeys.length - filledGallery;
 
-  const destinationText = targetPage && featureHome
-    ? `Photos land in the ${targetPage.title} page gallery and the home page gallery.`
-    : targetPage
-    ? `Photos land in the ${targetPage.title} page gallery.`
+  const destinationText = targetPage
+    ? `${filledGallery} of ${targetGalleryKeys.length} gallery spots on the ${
+        targetPage.title
+      } page are filled${
+        emptyGallerySpots > 0
+          ? ` — the next ${emptyGallerySpots} photo${emptyGallerySpots === 1 ? "" : "s"} fill the empty spots`
+          : " — a new photo stays in the library until you swap one in"
+      }.${featureHome ? " They are also added to the home page gallery." : ""}`
     : featureHome
     ? "Photos are added to the home page gallery straight away."
-    : "Photos are stored in the library and show on the site only once you feature them.";
+    : "Photos are stored in the library; place them on a page from the Media Library.";
+
 
   const stageFiles = (newFiles: File[]) => {
     const staged: StagedFile[] = newFiles.map((file, i) => ({
@@ -92,7 +109,10 @@ const AdminUpload = () => {
     const pending = files.filter((f) => f.status === "pending");
     if (!pending.length) return;
     setUploading(true);
-    setLastUpload({ count: pending.length, label: activeCategoryLabel, pageTitle: targetPage?.title ?? null, featured: featureHome });
+
+    // Photos go to Bunny.net first; then they fill the page's empty gallery spots in order.
+    const freeSlots = targetPage ? slotKeysForPage(targetPage).gallery.filter((key) => !slots[key]) : [];
+    let placed = 0;
 
     for (const staged of pending) {
       setFiles((prev) => prev.map((f) => f.id === staged.id ? { ...f, status: "uploading" } : f));
@@ -113,12 +133,28 @@ const AdminUpload = () => {
         setFiles((prev) => prev.map((f) =>
           f.id === staged.id ? { ...f, status: "done", cdnUrl: data.cdnUrl } : f
         ));
+
+        const slotKey = freeSlots.shift();
+        if (slotKey && targetPage) {
+          await assignSlot(slotKey, data.cdnUrl, targetPage.slug);
+          placed += 1;
+        }
       } catch (err) {
         setFiles((prev) => prev.map((f) =>
           f.id === staged.id ? { ...f, status: "error", error: String(err) } : f
         ));
       }
     }
+
+    if (targetPage) await refetchSlots();
+    setLastUpload({
+      count: pending.length,
+      label: activeCategoryLabel,
+      pageTitle: targetPage?.title ?? null,
+      featured: featureHome,
+      placed,
+      gallerySize: targetPage ? slotKeysForPage(targetPage).gallery.length : 0,
+    });
     setUploading(false);
   };
 
@@ -207,14 +243,19 @@ const AdminUpload = () => {
             <p className="text-xs text-foreground leading-relaxed">
               {lastUpload.count} photo{lastUpload.count !== 1 ? "s" : ""} uploaded to{" "}
               <strong className="font-semibold">{lastUpload.label}</strong>.{" "}
-              {lastUpload.pageTitle
-                ? `They are now in the ${lastUpload.pageTitle} page gallery`
-                : "They are stored in the library"}
-              {lastUpload.featured
-                ? " and in the home page gallery."
-                : lastUpload.pageTitle
-                ? "."
-                : " — feature them from the Media Library to show them on the home page."}
+              {lastUpload.pageTitle ? (
+                <>
+                  {lastUpload.placed > 0
+                    ? `${lastUpload.placed} filled empty gallery spots on the ${lastUpload.pageTitle} page.`
+                    : `The ${lastUpload.pageTitle} gallery already holds its ${lastUpload.gallerySize} photos.`}
+                  {lastUpload.count - lastUpload.placed > 0
+                    ? ` The other ${lastUpload.count - lastUpload.placed} are in the library — open the Media Library to place or swap them.`
+                    : ""}
+                </>
+              ) : (
+                "They are stored in the library — place them on a page from the Media Library."
+              )}
+              {lastUpload.featured ? " They are also in the home page gallery." : ""}
             </p>
           </div>
         )}

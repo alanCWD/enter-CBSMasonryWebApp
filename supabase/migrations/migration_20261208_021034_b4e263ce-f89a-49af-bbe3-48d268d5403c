@@ -1,0 +1,34 @@
+-- Give every service page its fixed photo spots (hero, feature image and 8 gallery positions)
+-- filled from the photos already uploaded into that page's category, so each page keeps the
+-- imagery it shows today and the admin opens with an editable, populated state.
+-- Only new slot rows are added; existing rows are left exactly as they are.
+WITH pages(slug, folder) AS (
+  VALUES
+    ('concrete-construction', 'concrete'),
+    ('paving-stone-interlocking-brick', 'paving-stone'),
+    ('natural-rock-stone', 'natural-rock'),
+    ('chimney-works', 'chimney'),
+    ('excavation', 'excavation'),
+    ('aquapave', 'aquapave')
+),
+ranked AS (
+  SELECT
+    p.slug,
+    f.cdn_url,
+    row_number() OVER (PARTITION BY p.slug ORDER BY f.uploaded_at, f.file_name) AS rn
+  FROM pages p
+  JOIN media_files f ON f.folder = p.folder
+)
+INSERT INTO media_slots (slot_key, cdn_url, page, updated_at)
+SELECT
+  CASE
+    WHEN rn = 1 THEN slug || '-hero'
+    WHEN rn = 2 THEN slug || '-feature'
+    ELSE slug || '-gallery-' || (rn - 2)
+  END,
+  cdn_url,
+  slug,
+  now()
+FROM ranked
+WHERE rn <= 10
+ON CONFLICT (slot_key) DO NOTHING;

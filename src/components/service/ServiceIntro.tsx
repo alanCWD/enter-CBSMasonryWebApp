@@ -78,7 +78,7 @@ const ServiceIntro = ({
                 </>
               )}
 
-              {media?.aside ? (
+              {media?.aside && (
                 <div className="rounded overflow-hidden border border-border shadow-card">
                   <img
                     src={media.aside.src}
@@ -90,19 +90,18 @@ const ServiceIntro = ({
                     {media.aside.caption}
                   </div>
                 </div>
-              ) : (
-                !media?.videoId &&
-                supportingImage && (
-                  <div className="rounded overflow-hidden border border-border shadow-card aspect-[4/3]">
-                    <img
-                      src={supportingImage}
-                      alt={supportingAlt}
-                      crossOrigin="anonymous"
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                )
+              )}
+
+              {supportingImage && (
+                <div className="rounded overflow-hidden border border-border shadow-card aspect-[4/3]">
+                  <img
+                    src={supportingImage}
+                    alt={supportingAlt}
+                    crossOrigin="anonymous"
+                    loading="lazy"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
               )}
             </div>
           )}

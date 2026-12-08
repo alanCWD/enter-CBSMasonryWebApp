@@ -28,22 +28,35 @@ export const useMediaFiles = () => {
     reload();
   }, [reload]);
 
-  /** Adds or removes photos from the home page gallery pool. Returns an error message on failure. */
-  const setFeatured = async (cdnUrls: string[], featured: boolean): Promise<string | null> => {
-    if (!cdnUrls.length) return null;
+  /**
+   * Adds or removes photos from the home page gallery pool. Photos that only exist in
+   * Bunny.net storage get their database record created at the same time, so the mirror
+   * stays complete. Returns an error message on failure.
+   */
+  const setFeatured = async (
+    targets: MediaFileRecord[],
+    featured: boolean
+  ): Promise<string | null> => {
+    if (!targets.length) return null;
+    const cdnUrls = targets.map((target) => target.cdnUrl);
     const previous = files;
     setFiles((prev) =>
       prev.map((f) => (cdnUrls.includes(f.cdnUrl) ? { ...f, featuredHome: featured } : f))
     );
 
-    const { error: updateError } = await supabase
-      .from("media_files")
-      .update({ featured_home: featured })
-      .in("cdn_url", cdnUrls);
+    const { error: writeError } = await supabase.from("media_files").upsert(
+      targets.map((target) => ({
+        cdn_url: target.cdnUrl,
+        file_name: target.fileName,
+        folder: target.folder,
+        featured_home: featured,
+      })),
+      { onConflict: "cdn_url" }
+    );
 
-    if (updateError) {
+    if (writeError) {
       setFiles(previous);
-      return updateError.message;
+      return writeError.message;
     }
     return null;
   };

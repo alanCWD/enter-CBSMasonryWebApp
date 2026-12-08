@@ -5,7 +5,9 @@ import type { MediaFileRecord } from "@/lib/media";
 export interface MediaInventoryProps {
   files: MediaFileRecord[];
   categories: Category[];
-  /** True while a one-off page image (hero/diagram) is waiting for a photo to be picked. */
+  /** Page labels each photo is currently placed on, keyed by CDN URL. */
+  pagesByPhoto: Map<string, string[]>;
+  /** True while a page spot is waiting for a photo to be picked. */
   slotSelected: boolean;
   selected: Set<string>;
   saving: Set<string>;

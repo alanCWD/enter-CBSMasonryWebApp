@@ -8,10 +8,9 @@ import ServiceHero from "@/components/service/ServiceHero";
 import ServiceIntro from "@/components/service/ServiceIntro";
 import ServiceSections from "@/components/service/ServiceSections";
 import BeforeAfter from "@/components/service/BeforeAfter";
-import ProjectGallery from "@/components/service/ProjectGallery";
+import ProjectGallery, { type GalleryPhoto } from "@/components/service/ProjectGallery";
 import NotFound from "./NotFound";
 import { useMediaSlots } from "@/hooks/useMediaSlots";
-import { usePublicMedia, type PublicPhoto } from "@/hooks/usePublicMedia";
 import { servicePageBySlug, slotKeysForPage } from "@/lib/servicePages";
 
 interface ServicePageProps {
@@ -19,31 +18,31 @@ interface ServicePageProps {
 }
 
 /** Stable empty list, so the gallery is not re-rendered on every render. */
-const NO_PHOTOS: PublicPhoto[] = [];
+const NO_PHOTOS: GalleryPhoto[] = [];
 
-/** Shared layout for every service page, driven by the definitions in lib/servicePages. */
+/**
+ * Shared layout for every service page, driven by the definitions in lib/servicePages.
+ * Every photo comes from a spot in the media library: hero, feature, Before / After and
+ * the fixed gallery positions.
+ */
 const ServicePage = ({ slug }: ServicePageProps) => {
   const [quoteOpen, setQuoteOpen] = useState(false);
+  const { slots, loading } = useMediaSlots();
   const page = servicePageBySlug(slug);
-  const { slots } = useMediaSlots();
-  const { photosByFolder, loading } = usePublicMedia();
+  const keys = useMemo(() => (page ? slotKeysForPage(page) : null), [page]);
 
-  const photos = (page ? photosByFolder[page.folder] : undefined) ?? NO_PHOTOS;
+  const galleryPhotos = useMemo<GalleryPhoto[]>(() => {
+    if (!page || !keys) return NO_PHOTOS;
+    return keys.gallery
+      .map((key) => slots[key])
+      .filter((src): src is string => Boolean(src))
+      .map((src) => ({ src, alt: `${page.title} project by CBS Masonry Ltd.` }));
+  }, [keys, page, slots]);
 
-  const galleryPhotos = useMemo(
-    () =>
-      photos.map((photo) => ({
-        src: photo.cdnUrl,
-        alt: photo.categoryLabel ? `${photo.categoryLabel} project` : `${page?.title ?? "Service"} project`,
-      })),
-    [photos, page?.title]
-  );
+  if (!page || !keys) return <NotFound />;
 
-  if (!page) return <NotFound />;
-
-  const keys = slotKeysForPage(page);
-  const heroSrc = slots[keys.hero] ?? photos[0]?.cdnUrl;
-  const supportingImage = photos[1]?.cdnUrl;
+  const heroSrc = slots[keys.hero] ?? galleryPhotos[0]?.src;
+  const featureSrc = slots[keys.feature] ?? galleryPhotos[1]?.src ?? galleryPhotos[0]?.src;
   const asideSrc = page.media?.aside ? slots[page.media.aside.slotKey] : undefined;
   const media = page.media
     ? {
@@ -72,7 +71,7 @@ const ServicePage = ({ slug }: ServicePageProps) => {
           lead={page.lead}
           highlights={page.highlights}
           media={media}
-          supportingImage={supportingImage}
+          supportingImage={featureSrc}
           supportingAlt={`${page.title} project by CBS Masonry`}
         />
         <ServiceSections sections={page.sections} />
