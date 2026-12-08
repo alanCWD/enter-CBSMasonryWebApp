@@ -1,0 +1,7 @@
+-- Date correction for the manual BBB review from Chris L: the entry was stored as
+-- 2026-10-08 (shown in the date field as 10/08/2026) and should be Aug 10, 2026.
+UPDATE site_reviews
+SET reviewed_at = '2026-08-10 00:00:00+00'
+WHERE id = '040f10f9-8a95-4396-9a80-4f651a2c791b'
+  AND source = 'bbb'
+  AND author_name = 'Chris L';

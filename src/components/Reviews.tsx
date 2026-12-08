@@ -32,6 +32,7 @@ const BBB_REVIEWS_URL =
 const SOURCE_LABEL: Partial<Record<ReviewSource, string>> = {
   google: "Google",
   facebook: "Facebook",
+  bbb: "BBB",
 };
 
 const PROFILE_LINKS = [
@@ -55,8 +56,11 @@ const PROFILE_LINKS = [
   },
 ];
 
-const SourceMark = ({ source }: { source: ReviewSource }) =>
-  source === "facebook" ? <FacebookIcon /> : <GoogleIcon />;
+const SourceMark = ({ source }: { source: ReviewSource }) => {
+  if (source === "facebook") return <FacebookIcon />;
+  if (source === "bbb") return <BbbIcon />;
+  return <GoogleIcon />;
+};
 
 const initialsOf = (name: string) =>
   name
