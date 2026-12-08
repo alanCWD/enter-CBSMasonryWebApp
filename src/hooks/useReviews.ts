@@ -84,17 +84,25 @@ export const useReviews = () => {
     }
   }, [load]);
 
-  /** Manual refresh from the admin: always asks the provider and reports what happened. */
-  const syncNow = useCallback(async (): Promise<string> => {
+  /** Manual refresh from the admin: always asks the providers and reports what happened. */
+  const syncNow = useCallback(async (source: "google" | "facebook" | "all" = "all"): Promise<string> => {
     try {
       const { data, error: invokeError } = await supabase.functions.invoke(SYNC_FUNCTION, {
-        body: { action: "sync", force: true },
+        body: { action: "sync", force: true, source },
       });
       if (invokeError) return invokeError.message || "The sync request failed.";
       if (data?.error) return String(data.error);
+
       await load();
-      if (data?.synced) return `Synced ${data.stored} Google reviews from ${data.locations} location(s).`;
-      return "Nothing needed syncing.";
+
+      const parts: string[] = [];
+      for (const result of data?.results ?? []) {
+        const label = result.source === "google" ? "Google" : "Facebook";
+        parts.push(`${label}: ${result.synced ? result.message : "already fresh"}`);
+      }
+      for (const failure of data?.failures ?? []) parts.push(String(failure));
+
+      return parts.length ? parts.join(" · ") : "Nothing needed syncing.";
     } catch (err) {
       return err instanceof Error ? err.message : "The sync request failed.";
     }

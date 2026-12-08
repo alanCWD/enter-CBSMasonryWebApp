@@ -28,7 +28,7 @@ const ReviewsAdmin = () => {
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [form, setForm] = useState({
-    source: "facebook" as "facebook" | "bbb",
+    source: "bbb" as "facebook" | "bbb",
     author: "",
     rating: "5",
     date: new Date().toISOString().slice(0, 10),
@@ -38,10 +38,10 @@ const ReviewsAdmin = () => {
 
   const googleStatus = statuses.find((status) => status.source === "google");
 
-  const handleSync = async () => {
+  const handleSync = async (source: "google" | "facebook") => {
     setSyncing(true);
     setMessage(null);
-    const result = await syncNow();
+    const result = await syncNow(source);
     const failed = /fail|could not|not provisioned|no verified|denied|error/i.test(result);
     setMessage({ kind: failed ? "error" : "ok", text: result });
     setSyncing(false);
@@ -93,8 +93,10 @@ const ReviewsAdmin = () => {
         <div>
           <h1 className="text-lg font-bold text-foreground">Reviews</h1>
           <p className="text-xs text-muted-foreground mt-1">
-            Google reviews sync automatically. Facebook and BBB have no public review API, so
-            those are added here and shown newest first with the Google ones.
+            Google reviews sync through your Google Business Profile. Facebook reviews are
+            collected by Apify&apos;s Facebook Reviews Scraper, which bills about $0.0025 per
+            review — runs are capped at 50 reviews and happen at most once a day. BBB has no
+            public API, so those are added by hand below.
           </p>
         </div>
 
@@ -137,22 +139,32 @@ const ReviewsAdmin = () => {
         {/* Sync */}
         <div className="rounded-lg border border-border bg-background p-4 flex flex-wrap items-center gap-3">
           <div className="flex-1 min-w-[220px]">
-            <p className="text-[12px] font-semibold text-foreground">Google Business Profile sync</p>
+            <p className="text-[12px] font-semibold text-foreground">Automatic sources</p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              Visitors refresh this in the background at most every 6 hours. Use this to pull now.
+              Visitors refresh Google every 6 hours and Facebook once a day. Use these to pull now.
               {googleStatus?.last_status === "error" && (
-                <span className="text-destructive"> Last attempt failed.</span>
+                <span className="text-destructive"> Google's last attempt failed.</span>
               )}
             </p>
           </div>
-          <button
-            onClick={handleSync}
-            disabled={syncing}
-            className="inline-flex items-center gap-2 px-4 py-2 text-[11px] font-bold uppercase tracking-wide bg-primary text-primary-foreground rounded-sm hover:bg-primary/90 disabled:opacity-60 transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-            Sync Google now
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => handleSync("google")}
+              disabled={syncing}
+              className="inline-flex items-center gap-2 px-4 py-2 text-[11px] font-bold uppercase tracking-wide bg-primary text-primary-foreground rounded-sm hover:bg-primary/90 disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+              Sync Google
+            </button>
+            <button
+              onClick={() => handleSync("facebook")}
+              disabled={syncing}
+              className="inline-flex items-center gap-2 px-4 py-2 text-[11px] font-bold uppercase tracking-wide border border-primary text-primary rounded-sm hover:bg-primary hover:text-primary-foreground disabled:opacity-60 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+              Sync Facebook
+            </button>
+          </div>
         </div>
 
         {message && (
@@ -176,7 +188,7 @@ const ReviewsAdmin = () => {
         <form onSubmit={handleAdd} className="rounded-lg border border-border bg-background p-4 space-y-3">
           <div className="flex items-center gap-2">
             <Facebook className="w-3.5 h-3.5 text-primary" />
-            <p className="text-[12px] font-semibold text-foreground">Add a Facebook or BBB review</p>
+            <p className="text-[12px] font-semibold text-foreground">Add a BBB review by hand</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-4">

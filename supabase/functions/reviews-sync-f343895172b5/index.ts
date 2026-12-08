@@ -6,9 +6,12 @@ const corsHeaders = {
 };
 
 /**
- * Reviews maintenance: pulls Google Business Profile reviews through the connected connector
- * and keeps the public review store current. Facebook and BBB offer no read API, so their rows
- * are added here from the admin and can be hidden again.
+ * Reviews maintenance for the public site.
+ *
+ * Google: pulled from the connected Google Business Profile connector.
+ * Facebook: collected by the Apify "Facebook Reviews Scraper" actor, because Meta has no reviews
+ *   API. Apify bills per review, so automatic runs are capped and throttled.
+ * BBB: no public API, so those rows are added by hand from the admin and can be hidden again.
  */
 
 const GATEWAY = "https://api.enter.pro/code/api/v1/edge-function/connectors/operations";
@@ -16,11 +19,20 @@ const OP_ACCOUNTS = "81d17072-eaed-49e8-bdf2-1e9f9cc0d196";
 const OP_LOCATIONS = "0dd8230b-9585-44f4-a167-0d0667f4661f";
 const OP_REVIEWS = "2724480a-712a-4ca9-80ab-d22535e5d900";
 
-/** Visitors trigger the sync in the background; this keeps provider calls rare. */
-const SYNC_TTL_MS = 6 * 60 * 60 * 1000;
+const APIFY_ACTOR = "apify~facebook-reviews-scraper";
+const FACEBOOK_PAGE_URL = "https://www.facebook.com/CbsMasonry/reviews";
+const FACEBOOK_RESULT_LIMIT = 50;
+/** Apify charges per review written to the dataset plus a small start fee. */
+const APIFY_COST_PER_REVIEW = 0.0025;
+const APIFY_START_FEE = 0.001;
+
+/** Visitors trigger a refresh in the background; these keep provider spend bounded. */
+const GOOGLE_TTL_MS = 6 * 60 * 60 * 1000;
+const FACEBOOK_TTL_MS = 24 * 60 * 60 * 1000;
+
 const MAX_LOCATIONS = 5;
 const REVIEWS_PER_LOCATION = 50;
-const REVIEW_SOURCES = ["facebook", "bbb"] as const;
+const MANUAL_SOURCES = ["facebook", "bbb"] as const;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -53,13 +65,11 @@ const findReviewItems = (data: unknown, depth = 0): Record<string, unknown>[] =>
 
   const record = data as Record<string, unknown>;
 
-  // locationReviews / grouped shapes nest the reviews per location.
   for (const value of Object.values(record)) {
     if (!Array.isArray(value)) continue;
-    const nested = value.flatMap((item) => {
-      const entry = item && typeof item === "object" ? findReviewItems(item, depth + 1) : [];
-      return entry;
-    });
+    const nested = value.flatMap((item) =>
+      item && typeof item === "object" ? findReviewItems(item, depth + 1) : [],
+    );
     if (nested.length) return nested;
   }
 
@@ -101,6 +111,26 @@ const ratingOf = (value: unknown): number => {
   return 0;
 };
 
+interface ReviewRow {
+  source: "google" | "facebook" | "bbb";
+  external_id: string;
+  author_name: string;
+  rating: number;
+  body: string;
+  reviewed_at: string;
+  source_url: string | null;
+  is_published: boolean;
+  updated_at: string;
+}
+
+interface SyncResult {
+  source: "google" | "facebook";
+  synced: boolean;
+  stored: number;
+  returned: number;
+  message: string;
+}
+
 async function callOperation(
   token: string,
   operationId: string,
@@ -108,10 +138,7 @@ async function callOperation(
 ): Promise<unknown> {
   const response = await fetch(`${GATEWAY}/${operationId}`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ input }),
   });
 
@@ -132,7 +159,6 @@ async function callOperation(
 const BUSINESS_NAME_HINTS = ["cbs masonry"];
 const BUSINESS_PHONE_DIGITS = "2502949942";
 
-/** True when this Google location is the business this site belongs to. */
 const isThisBusiness = (item: Record<string, unknown>): boolean => {
   const title = text(item.title).toLowerCase();
   if (BUSINESS_NAME_HINTS.some((hint) => title.includes(hint))) return true;
@@ -149,7 +175,7 @@ const isThisBusiness = (item: Record<string, unknown>): boolean => {
 
 /**
  * Finds the verified Google locations belonging to this business, reusing what an earlier sync
- * found. A location is only ever used when its title matches the business, so reviews from other
+ * found. A location is only ever used when it matches the business, so reviews from other
  * businesses on the same Google account are never published here.
  */
 async function resolveLocations(token: string, cached: string[]): Promise<string[]> {
@@ -174,10 +200,8 @@ async function resolveLocations(token: string, cached: string[]): Promise<string
 
     for (const item of pickList(locations, ["locations", "locationDetails", "items"])) {
       const rawName = text(item.name);
-      if (!rawName) continue;
-      if (!isThisBusiness(item)) continue;
+      if (!rawName || !isThisBusiness(item)) continue;
 
-      // Google returns location ids either as accounts/{a}/locations/{l} or as locations/{l}.
       const fullName = rawName.startsWith("locations/") ? `${accountName}/${rawName}` : rawName;
       if (fullName.includes("/locations/") && !matched.includes(fullName)) matched.push(fullName);
     }
@@ -194,19 +218,7 @@ async function resolveLocations(token: string, cached: string[]): Promise<string
   return matched.slice(0, MAX_LOCATIONS);
 }
 
-interface ReviewRow {
-  source: "google";
-  external_id: string;
-  author_name: string;
-  rating: number;
-  body: string;
-  reviewed_at: string;
-  source_url: string | null;
-  is_published: boolean;
-  updated_at: string;
-}
-
-function toReviewRows(
+function googleRows(
   items: Record<string, unknown>[],
   locationName: string,
   profileUrl: string | null,
@@ -224,8 +236,7 @@ function toReviewRows(
     const externalId =
       text(item.reviewId) || text(item.name) || `${locationName}:${text(item.createTime)}:${authorName}`;
 
-    const reviewedAt =
-      text(item.createTime) || text(item.updateTime) || text(item.reviewedAt) || now;
+    const reviewedAt = text(item.createTime) || text(item.updateTime) || text(item.reviewedAt) || now;
 
     return [{
       source: "google" as const,
@@ -239,6 +250,234 @@ function toReviewRows(
       updated_at: now,
     }];
   });
+}
+
+/** Facebook "recommendations" are binary; a recommendation reads as five stars, a negative as one. */
+function facebookRows(items: Record<string, unknown>[], profileUrl: string | null): ReviewRow[] {
+  const now = new Date().toISOString();
+
+  return items.flatMap((item) => {
+    const externalId = text(item.id) || text(item.legacyId) || text(item.url);
+    if (!externalId) return [];
+
+    const recommended = item.isRecommended;
+    const rating = recommended === true ? 5 : recommended === false ? 1 : 0;
+    if (!rating) return [];
+
+    const reviewer = asObjects([item.user])[0] ?? {};
+    let authorName = text(reviewer.name);
+    // Facebook hides some reviewer names; show a neutral label rather than a row of asterisks.
+    if (!authorName || /^\*+$/.test(authorName)) authorName = "Facebook reviewer";
+
+    const reviewedAt = text(item.date) || text(item.timestamp) || now;
+
+    return [{
+      source: "facebook" as const,
+      external_id: `fb-${externalId}`,
+      author_name: authorName.slice(0, 120),
+      rating,
+      body: text(item.text).slice(0, 4000),
+      reviewed_at: Number.isNaN(Date.parse(reviewedAt)) ? now : reviewedAt,
+      source_url: text(item.url) || profileUrl,
+      is_published: true,
+      updated_at: now,
+    }];
+  });
+}
+
+async function readStatus(supabase: ReturnType<typeof createClient>, source: string) {
+  const { data } = await supabase
+    .from("review_sync_status")
+    .select("last_synced_at, last_status, profile_url, location_names")
+    .eq("source", source)
+    .maybeSingle();
+  return data;
+}
+
+async function writeStatus(
+  supabase: ReturnType<typeof createClient>,
+  source: "google" | "facebook",
+  patch: Record<string, unknown>,
+) {
+  await supabase.from("review_sync_status").upsert({
+    source,
+    label: source === "google" ? "Google" : "Facebook",
+    updated_at: new Date().toISOString(),
+    ...patch,
+  });
+}
+
+async function storeRows(
+  supabase: ReturnType<typeof createClient>,
+  rows: ReviewRow[],
+): Promise<string | null> {
+  if (!rows.length) return null;
+  const { error } = await supabase.from("site_reviews").upsert(rows, { onConflict: "source,external_id" });
+  return error?.message ?? null;
+}
+
+async function syncGoogle(
+  supabase: ReturnType<typeof createClient>,
+  force: boolean,
+): Promise<SyncResult> {
+  const status = await readStatus(supabase, "google");
+  const lastSynced = status?.last_synced_at ? Date.parse(status.last_synced_at) : 0;
+
+  if (!force && lastSynced && Date.now() - lastSynced < GOOGLE_TTL_MS) {
+    return { source: "google", synced: false, stored: 0, returned: 0, message: "Already fresh." };
+  }
+
+  const token = Deno.env.get("CONNECTOR_RUNTIME_TOKEN_f343895172b5_1663");
+  if (!token) throw new Error("The Google Business Profile credential is not provisioned.");
+
+  const cachedLocations = Array.isArray(status?.location_names)
+    ? (status.location_names as unknown[]).map(text).filter(Boolean)
+    : [];
+
+  let locations: string[];
+  try {
+    locations = await resolveLocations(token, cachedLocations);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not resolve Google locations.";
+    await writeStatus(supabase, "google", {
+      location_names: cachedLocations,
+      last_status: "error",
+      last_message: message.slice(0, 400),
+    });
+    throw new Error(message);
+  }
+
+  const rows: ReviewRow[] = [];
+  const responseKeys = new Set<string>();
+  let returned = 0;
+
+  for (const locationName of locations) {
+    const reviews = await callOperation(token, OP_REVIEWS, {
+      location_name: locationName,
+      page_size: REVIEWS_PER_LOCATION,
+      order_by: "updateTime desc",
+    });
+
+    if (reviews && typeof reviews === "object") {
+      for (const key of Object.keys(reviews as object)) responseKeys.add(key);
+    }
+
+    const items = findReviewItems(reviews);
+    returned += items.length;
+    rows.push(...googleRows(items, locationName, status?.profile_url ?? null));
+  }
+
+  const storeError = await storeRows(supabase, rows);
+  if (storeError) {
+    await writeStatus(supabase, "google", {
+      location_names: locations,
+      last_status: "error",
+      last_message: `Could not store the reviews: ${storeError}`.slice(0, 400),
+    });
+    throw new Error("Could not store the Google reviews.");
+  }
+
+  const syncedAt = new Date().toISOString();
+  const message = [
+    `${rows.length} stored`,
+    `${returned} returned by Google`,
+    `from ${locations.length} location${locations.length === 1 ? "" : "s"}`,
+    responseKeys.size ? `fields: ${[...responseKeys].join(", ")}` : "no fields returned",
+  ].join(" \u00b7 ").slice(0, 400);
+
+  await writeStatus(supabase, "google", {
+    location_names: locations,
+    last_synced_at: syncedAt,
+    last_status: "ok",
+    last_message: message,
+    is_automatic: true,
+  });
+
+  return { source: "google", synced: true, stored: rows.length, returned, message };
+}
+
+async function syncFacebook(
+  supabase: ReturnType<typeof createClient>,
+  force: boolean,
+): Promise<SyncResult> {
+  const status = await readStatus(supabase, "facebook");
+  const lastSynced = status?.last_synced_at ? Date.parse(status.last_synced_at) : 0;
+
+  if (!force && lastSynced && Date.now() - lastSynced < FACEBOOK_TTL_MS) {
+    return { source: "facebook", synced: false, stored: 0, returned: 0, message: "Already fresh." };
+  }
+
+  const token = Deno.env.get("APIFY_TOKEN");
+  if (!token) {
+    await writeStatus(supabase, "facebook", {
+      is_automatic: false,
+      last_status: "error",
+      last_message: "The Apify API token is not configured yet.",
+    });
+    throw new Error("The Apify API token is not configured yet.");
+  }
+
+  // run-sync returns the dataset items directly; the timeout keeps the whole call bounded.
+  const response = await fetch(
+    `https://api.apify.com/v2/acts/${APIFY_ACTOR}/run-sync-get-dataset-items?timeout=110`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        startUrls: [{ url: FACEBOOK_PAGE_URL }],
+        resultsLimit: FACEBOOK_RESULT_LIMIT,
+      }),
+    },
+  );
+
+  const raw = await response.text();
+
+  if (!response.ok) {
+    const message = `Apify run failed (${response.status}): ${raw.slice(0, 240)}`;
+    await writeStatus(supabase, "facebook", {
+      is_automatic: true,
+      last_status: "error",
+      last_message: message.slice(0, 400),
+    });
+    throw new Error(message);
+  }
+
+  let items: Record<string, unknown>[] = [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    items = asObjects(parsed);
+  } catch {
+    throw new Error("Apify returned a response that could not be read.");
+  }
+
+  const rows = facebookRows(items, status?.profile_url ?? null);
+  const storeError = await storeRows(supabase, rows);
+  if (storeError) {
+    await writeStatus(supabase, "facebook", {
+      is_automatic: true,
+      last_status: "error",
+      last_message: `Could not store the reviews: ${storeError}`.slice(0, 400),
+    });
+    throw new Error("Could not store the Facebook reviews.");
+  }
+
+  const syncedAt = new Date().toISOString();
+  const cost = (items.length * APIFY_COST_PER_REVIEW + APIFY_START_FEE).toFixed(3);
+  const message = [
+    `${rows.length} stored`,
+    `${items.length} returned by Apify`,
+    `estimated cost $${cost}`,
+    `limit ${FACEBOOK_RESULT_LIMIT} per run`,
+  ].join(" \u00b7 ").slice(0, 400);
+
+  await writeStatus(supabase, "facebook", {
+    is_automatic: true,
+    last_synced_at: syncedAt,
+    last_status: "ok",
+    last_message: message,
+  });
+
+  return { source: "facebook", synced: true, stored: rows.length, returned: items.length, message };
 }
 
 Deno.serve(async (req) => {
@@ -272,7 +511,7 @@ Deno.serve(async (req) => {
 
     if (action === "add") {
       const source = text(body.source);
-      if (!REVIEW_SOURCES.includes(source as (typeof REVIEW_SOURCES)[number])) {
+      if (!MANUAL_SOURCES.includes(source as (typeof MANUAL_SOURCES)[number])) {
         return json({ error: "Only Facebook and BBB reviews can be added by hand." }, 400);
       }
 
@@ -311,11 +550,11 @@ Deno.serve(async (req) => {
         .from("site_reviews")
         .update({ is_published: false, updated_at: new Date().toISOString() })
         .eq("id", id)
-        .in("source", [...REVIEW_SOURCES])
+        .in("source", [...MANUAL_SOURCES])
         .select("id");
 
       if (error) return json({ error: "Could not hide the review.", detail: error.message }, 500);
-      if (!data?.length) return json({ error: "That review is not an editable Facebook or BBB review." }, 404);
+      if (!data?.length) return json({ error: "That review cannot be hidden from here." }, 404);
       return json({ ok: true });
     }
 
@@ -323,102 +562,40 @@ Deno.serve(async (req) => {
       return json({ error: `Unknown action: ${action}` }, 400);
     }
 
-    const { data: googleStatus } = await supabase
-      .from("review_sync_status")
-      .select("location_names, last_synced_at, profile_url")
-      .eq("source", "google")
-      .maybeSingle();
-
-    const lastSyncedAt = googleStatus?.last_synced_at ? Date.parse(googleStatus.last_synced_at) : 0;
+    const source = text(body.source);
     const force = body.force === true;
+    const results: SyncResult[] = [];
+    const failures: string[] = [];
 
-    if (!force && lastSyncedAt && Date.now() - lastSyncedAt < SYNC_TTL_MS) {
-      return json({
-        synced: false,
-        reason: "fresh",
-        last_synced_at: googleStatus?.last_synced_at ?? null,
-      });
-    }
-
-    const token = Deno.env.get("CONNECTOR_RUNTIME_TOKEN_f343895172b5_1663");
-    if (!token) {
-      return json({ error: "The Google Business Profile credential is not provisioned." }, 500);
-    }
-
-    const cachedLocations = Array.isArray(googleStatus?.location_names)
-      ? (googleStatus.location_names as unknown[]).map(text).filter(Boolean)
-      : [];
-
-    let locations: string[];
-    try {
-      locations = await resolveLocations(token, cachedLocations);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not resolve Google locations.";
-      await supabase.from("review_sync_status").upsert({
-        source: "google",
-        label: "Google",
-        location_names: cachedLocations,
-        last_status: "error",
-        last_message: message.slice(0, 400),
-        updated_at: new Date().toISOString(),
-      });
-      return json({ error: message }, 502);
-    }
-
-    const rows: ReviewRow[] = [];
-    const responseKeys = new Set<string>();
-    let returned = 0;
-
-    for (const locationName of locations) {
-      const reviews = await callOperation(token, OP_REVIEWS, {
-        location_name: locationName,
-        page_size: REVIEWS_PER_LOCATION,
-        order_by: "updateTime desc",
-      });
-
-      if (reviews && typeof reviews === "object") {
-        for (const key of Object.keys(reviews as object)) responseKeys.add(key);
-      }
-
-      const items = findReviewItems(reviews);
-      returned += items.length;
-      rows.push(...toReviewRows(items, locationName, googleStatus?.profile_url ?? null));
-    }
-
-    if (rows.length) {
-      const { error } = await supabase
-        .from("site_reviews")
-        .upsert(rows, { onConflict: "source,external_id" });
-      if (error) {
-        await supabase.from("review_sync_status").upsert({
-          source: "google",
-          label: "Google",
-          location_names: locations,
-          last_status: "error",
-          last_message: `Could not store the reviews: ${error.message}`.slice(0, 400),
-          updated_at: new Date().toISOString(),
-        });
-        return json({ error: "Could not store the Google reviews.", detail: error.message }, 500);
+    if (source === "google" || source === "all" || source === "") {
+      try {
+        results.push(await syncGoogle(supabase, force));
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : "Google sync failed.");
       }
     }
 
-    const syncedAt = new Date().toISOString();
-    await supabase.from("review_sync_status").upsert({
-      source: "google",
-      label: "Google",
-      location_names: locations,
-      last_synced_at: syncedAt,
-      last_status: "ok",
-      last_message: [
-        `${rows.length} stored`,
-        `${returned} returned by Google`,
-        `from ${locations.length} location${locations.length === 1 ? "" : "s"}`,
-        responseKeys.size ? `fields: ${[...responseKeys].join(", ")}` : "no fields returned",
-      ].join(" · ").slice(0, 400),
-      updated_at: syncedAt,
+    if (source === "facebook" || source === "all" || source === "") {
+      try {
+        results.push(await syncFacebook(supabase, force));
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : "Facebook sync failed.");
+      }
+    }
+
+    if (!results.length && failures.length) {
+      return json({ error: failures.join(" ").slice(0, 600) }, 502);
+    }
+
+    const stored = results.reduce((total, result) => total + result.stored, 0);
+
+    return json({
+      synced: results.some((result) => result.synced),
+      stored,
+      results,
+      failures,
+      last_synced_at: new Date().toISOString(),
     });
-
-    return json({ synced: true, stored: rows.length, locations: locations.length, last_synced_at: syncedAt });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The review sync failed.";
     return json({ error: message.slice(0, 400) }, 500);
