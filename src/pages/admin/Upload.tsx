@@ -172,6 +172,62 @@ const FileChip = ({
   );
 };
 
+interface CategoryTargetProps {
+  label: string;
+  count: number;
+  active: boolean;
+  highlighted: boolean;
+  isPage?: boolean;
+  onOver: () => void;
+  onLeave: () => void;
+  onDrop: (event: React.DragEvent) => void;
+  onClick: () => void;
+}
+
+/** One row in the left-hand category rail: a compact drop target. */
+const CategoryTarget = ({
+  label,
+  count,
+  active,
+  highlighted,
+  isPage,
+  onOver,
+  onLeave,
+  onDrop,
+  onClick,
+}: CategoryTargetProps) => (
+  <div
+    onDragOver={(event) => {
+      event.preventDefault();
+      onOver();
+    }}
+    onDragLeave={onLeave}
+    onDrop={onDrop}
+    onClick={onClick}
+    className={`flex items-center gap-2 px-2 py-1.5 rounded border cursor-pointer transition-all ${
+      active
+        ? "border-primary bg-primary/10 ring-2 ring-primary/20"
+        : highlighted
+        ? "border-border hover:border-primary/70 hover:bg-muted/60"
+        : "border-transparent hover:border-border hover:bg-muted/50"
+    }`}
+  >
+    <span className="flex-1 min-w-0 text-[11px] font-medium text-foreground truncate">{label}</span>
+    {isPage && (
+      <span className="text-[8px] font-bold uppercase px-1 rounded-sm bg-primary/10 text-primary flex-shrink-0">
+        Page
+      </span>
+    )}
+    <span
+      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-sm flex-shrink-0 ${
+        count ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+      }`}
+    >
+      {count}
+    </span>
+  </div>
+);
+
 const AdminUpload = () => {
   const { categories, loading: catLoading } = useCategories();
   const { slots, assignSlot, refetch: refetchSlots } = useMediaSlots();
@@ -525,141 +581,164 @@ const AdminUpload = () => {
           />
         </div>
 
-        {/* Sorting board */}
+        {/* Sorting board: categories on the left, files on the right */}
         {files.length > 0 && (
-          <div className="space-y-4">
-            {/* Unsorted tray — also a drop target to move files back out of a category */}
-            <div
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragOverFolder(UNSORTED);
-              }}
-              onDragLeave={() => setDragOverFolder(null)}
-              onDrop={(event) => handleBucketDrop(event, UNSORTED)}
-              onClick={() => handleBucketClick(UNSORTED)}
-              className={`rounded-lg border-2 border-dashed p-3 transition-colors ${
-                dragOverFolder === UNSORTED ? "border-primary bg-primary/5" : "border-border bg-card/40"
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Unsorted{" "}
-                  <span className={unsortedCount ? "text-primary" : ""}>({unsortedCount})</span>
+          <div className="grid grid-cols-1 lg:grid-cols-[236px_1fr] gap-4 items-start">
+            {/* Left: every category, always within reach */}
+            <div className="rounded-lg border border-border bg-background overflow-hidden lg:sticky lg:top-20">
+              <div className="px-3 py-2 border-b border-border bg-card/60 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Categories
                 </span>
                 <span className="text-[10px] text-muted-foreground">
-                  {selectedId ? "Now click a category below" : "Drag a file into a category, or click it first"}
+                  {pendingCount} to sort
                 </span>
               </div>
 
-              {unsortedFiles.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground/80 py-3 text-center">
-                  {pendingCount === 0 ? "Nothing waiting — add more files above." : "Every file has a category."}
-                </p>
+              {catLoading ? (
+                <div className="flex items-center justify-center h-16">
+                  <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                </div>
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  {unsortedFiles.map((staged) => (
-                    <FileChip
-                      key={staged.id}
-                      staged={staged}
-                      selected={selectedId === staged.id}
-                      context="tray"
-                      onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
-                      onDragStart={handleChipDragStart}
-                      onRemove={removeFile}
-                      onUnassign={(id) => assignTo(id, UNSORTED)}
-                      onRename={renameFile}
-                      onCopy={copyUrl}
+                <div className="p-1.5 space-y-1 max-h-[56vh] overflow-y-auto">
+                  <CategoryTarget
+                    label="Unsorted"
+                    count={unsortedCount}
+                    active={dragOverFolder === UNSORTED}
+                    highlighted={Boolean(selectedId)}
+                    onOver={() => setDragOverFolder(UNSORTED)}
+                    onLeave={() => setDragOverFolder(null)}
+                    onDrop={(event) => handleBucketDrop(event, UNSORTED)}
+                    onClick={() => handleBucketClick(UNSORTED)}
+                  />
+                  <div className="h-px bg-border my-1" />
+                  {orderedCategories.map((category) => (
+                    <CategoryTarget
+                      key={category.value}
+                      label={category.label}
+                      count={files.filter((f) => f.folder === category.value).length}
+                      active={dragOverFolder === category.value}
+                      highlighted={Boolean(selectedId)}
+                      isPage={Boolean(servicePageForFolder(category.value))}
+                      onOver={() => setDragOverFolder(category.value)}
+                      onLeave={() => setDragOverFolder(null)}
+                      onDrop={(event) => handleBucketDrop(event, category.value)}
+                      onClick={() => handleBucketClick(category.value)}
                     />
                   ))}
                 </div>
               )}
+
+              <p className="px-3 py-2 text-[10px] text-muted-foreground border-t border-border leading-snug">
+                {selectedId
+                  ? "Now click the category you want."
+                  : "Drag a file onto a category here, or click a file first."}
+              </p>
             </div>
 
-            {/* Category buckets */}
-            {catLoading ? (
-              <div className="flex items-center justify-center h-20">
-                <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            {/* Right: the files themselves */}
+            <div className="space-y-4 min-w-0">
+              {/* Unsorted tray — drop here to take a file back out of a category */}
+              <div
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragOverFolder(UNSORTED);
+                }}
+                onDragLeave={() => setDragOverFolder(null)}
+                onDrop={(event) => handleBucketDrop(event, UNSORTED)}
+                className={`rounded-lg border-2 border-dashed p-3 transition-colors ${
+                  dragOverFolder === UNSORTED ? "border-primary bg-primary/5" : "border-border bg-card/40"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Unsorted <span className={unsortedCount ? "text-primary" : ""}>({unsortedCount})</span>
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {selectedId ? "Now click a category on the left" : "Drag a file to the left, or click it first"}
+                  </span>
+                </div>
+
+                {unsortedFiles.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground/80 py-3 text-center">
+                    {pendingCount === 0
+                      ? "Nothing waiting — add more files above."
+                      : "Every file has a category."}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {unsortedFiles.map((staged) => (
+                      <FileChip
+                        key={staged.id}
+                        staged={staged}
+                        selected={selectedId === staged.id}
+                        context="tray"
+                        onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+                        onDragStart={handleChipDragStart}
+                        onRemove={removeFile}
+                        onUnassign={(id) => assignTo(id, UNSORTED)}
+                        onRename={renameFile}
+                        onCopy={copyUrl}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                {orderedCategories.map((category) => {
-                  const inCategory = files.filter((f) => f.folder === category.value);
-                  const isTarget = dragOverFolder === category.value;
-                  const page = servicePageForFolder(category.value);
 
-                  return (
-                    <div
-                      key={category.value}
-                      onDragOver={(event) => {
-                        event.preventDefault();
-                        setDragOverFolder(category.value);
-                      }}
-                      onDragLeave={() => setDragOverFolder(null)}
-                      onDrop={(event) => handleBucketDrop(event, category.value)}
-                      onClick={() => handleBucketClick(category.value)}
-                      className={`rounded-lg border p-2.5 transition-all ${
-                        isTarget
-                          ? "border-primary ring-2 ring-primary/20 bg-primary/5"
-                          : selectedId
-                          ? "border-border hover:border-primary/60 cursor-pointer"
-                          : "border-border"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-[11px] font-semibold text-foreground truncate">
-                          {category.label}
-                        </span>
-                        <span className="flex items-center gap-1.5 flex-shrink-0">
-                          {page && (
-                            <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary">
-                              Page
-                            </span>
-                          )}
-                          <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-sm ${
-                              inCategory.length ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
-                            }`}
-                          >
-                            {inCategory.length}
-                          </span>
-                        </span>
-                      </div>
+              {/* Files already sorted, grouped under their category */}
+              {orderedCategories.map((category) => {
+                const inCategory = files.filter((f) => f.folder === category.value);
+                if (!inCategory.length) return null;
 
-                      {inCategory.length === 0 ? (
-                        <div className="min-h-[62px] rounded border border-dashed border-border/70 flex items-center justify-center">
-                          <span className="text-[10px] text-muted-foreground/70">
-                            {selectedId ? "Click to drop here" : "Drop files here"}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {inCategory.map((staged) => (
-                            <FileChip
-                              key={staged.id}
-                              staged={staged}
-                              selected={selectedId === staged.id}
-                              context="bucket"
-                              onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
-                              onDragStart={handleChipDragStart}
-                              onRemove={removeFile}
-                              onUnassign={(id) => assignTo(id, UNSORTED)}
-                              onRename={renameFile}
-                              onCopy={copyUrl}
-                            />
-                          ))}
-                        </div>
-                      )}
+                return (
+                  <div
+                    key={category.value}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      setDragOverFolder(category.value);
+                    }}
+                    onDragLeave={() => setDragOverFolder(null)}
+                    onDrop={(event) => handleBucketDrop(event, category.value)}
+                    className={`rounded-lg border p-2.5 transition-all ${
+                      dragOverFolder === category.value
+                        ? "border-primary ring-2 ring-primary/20 bg-primary/5"
+                        : "border-border"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] font-semibold text-foreground truncate">
+                        {category.label}
+                      </span>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary">
+                        {inCategory.length}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <div className="flex flex-wrap gap-2">
+                      {inCategory.map((staged) => (
+                        <FileChip
+                          key={staged.id}
+                          staged={staged}
+                          selected={selectedId === staged.id}
+                          context="bucket"
+                          onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+                          onDragStart={handleChipDragStart}
+                          onRemove={removeFile}
+                          onUnassign={(id) => assignTo(id, UNSORTED)}
+                          onRename={renameFile}
+                          onCopy={copyUrl}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
 
-            <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-              <GripVertical className="w-3.5 h-3.5" />
-              Drag by a thumbnail to move a file between categories — or click a file, then click a
-              category. The name under each thumbnail becomes the file name in Bunny.net.
-            </p>
+              <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                <GripVertical className="w-3.5 h-3.5" />
+                Drag by a thumbnail onto a category on the left — or click a file, then click the
+                category. The name under each thumbnail becomes the file name in Bunny.net.
+              </p>
+            </div>
           </div>
         )}
       </div>
