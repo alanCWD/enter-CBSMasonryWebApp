@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, Quote, Star } from "lucide-react";
-import { useReviews, type ReviewSource } from "@/hooks/useReviews";
+import { useMemo, useState } from "react";
+import { ExternalLink, Star } from "lucide-react";
+import { useReviews, type Review, type ReviewSource } from "@/hooks/useReviews";
 
 const GoogleIcon = () => (
   <svg viewBox="0 0 24 24" className="w-4 h-4 flex-shrink-0" fill="none" aria-hidden="true">
@@ -17,23 +17,19 @@ const FacebookIcon = () => (
   </svg>
 );
 
-const BbbMark = () => (
-  <span
-    className="text-[10px] font-extrabold tracking-[0.04em] leading-none text-[hsl(210,85%,32%)]"
-    aria-hidden="true"
-  >
-    BBB
-  </span>
-);
-
-const SOURCE_LABEL: Record<ReviewSource, string> = {
+const SOURCE_LABEL: Partial<Record<ReviewSource, string>> = {
   google: "Google",
   facebook: "Facebook",
-  bbb: "BBB",
 };
 
+/** Google and Facebook profiles, which are the sources shown in this section. */
+const PROFILE_LINKS = [
+  { source: "google" as const, label: "Google", url: "https://www.google.com/search?q=cbs+masonry+victoria+bc" },
+  { source: "facebook" as const, label: "Facebook", url: "https://www.facebook.com/CbsMasonry/reviews/" },
+];
+
 const SourceMark = ({ source }: { source: ReviewSource }) =>
-  source === "google" ? <GoogleIcon /> : source === "facebook" ? <FacebookIcon /> : <BbbMark />;
+  source === "facebook" ? <FacebookIcon /> : <GoogleIcon />;
 
 const initialsOf = (name: string) =>
   name
@@ -49,157 +45,92 @@ const formatDate = (value: string) => {
   return date.toLocaleDateString("en-CA", { month: "long", year: "numeric" });
 };
 
-const CARDS_PER_PAGE = 3;
+const FIRST_BATCH = 9;
+const MORE_BATCH = 9;
+
+const ReviewCard = ({ review }: { review: Review }) => (
+  <article className="bg-background border border-border rounded p-5 flex flex-col gap-4">
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-xs font-bold text-primary-foreground flex-shrink-0">
+          {initialsOf(review.author_name)}
+        </div>
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-foreground truncate">{review.author_name}</div>
+          <div className="text-[11px] text-muted-foreground">{formatDate(review.reviewed_at)}</div>
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 flex-shrink-0 opacity-80">
+        <SourceMark source={review.source} />
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          {SOURCE_LABEL[review.source] ?? review.source}
+        </span>
+      </div>
+    </div>
+
+    <div className="flex gap-0.5">
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Star
+          key={star}
+          className={`w-3 h-3 ${star <= review.rating ? "fill-yellow-400 text-yellow-400" : "text-border"}`}
+        />
+      ))}
+    </div>
+
+    {review.body ? (
+      <p className="text-[13px] leading-relaxed text-muted-foreground flex-1">"{review.body}"</p>
+    ) : (
+      <p className="text-[13px] italic text-muted-foreground/70 flex-1">Rated {review.rating} stars</p>
+    )}
+  </article>
+);
 
 const Reviews = () => {
-  const { reviews, statuses, loading } = useReviews();
-  const [filter, setFilter] = useState<ReviewSource | "all">("all");
-  const [page, setPage] = useState(0);
+  const { reviews, loading } = useReviews();
+  const [visibleCount, setVisibleCount] = useState(FIRST_BATCH);
 
-  const counts = useMemo(
+  // One date-ordered list across both sources; hidden reviews never reach the browser.
+  const ordered = useMemo(
     () =>
-      reviews.reduce<Record<string, number>>((acc, review) => {
-        acc[review.source] = (acc[review.source] ?? 0) + 1;
-        return acc;
-      }, {}),
+      [...reviews].sort(
+        (a, b) => new Date(b.reviewed_at).getTime() - new Date(a.reviewed_at).getTime()
+      ),
     [reviews]
   );
 
-  const average = useMemo(() => {
-    if (!reviews.length) return null;
-    return reviews.reduce((total, review) => total + review.rating, 0) / reviews.length;
-  }, [reviews]);
-
-  const filtered = useMemo(
-    () => (filter === "all" ? reviews : reviews.filter((review) => review.source === filter)),
-    [reviews, filter]
-  );
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / CARDS_PER_PAGE));
-  const currentPage = Math.min(page, totalPages - 1);
-  const visible = filtered.slice(currentPage * CARDS_PER_PAGE, currentPage * CARDS_PER_PAGE + CARDS_PER_PAGE);
-
-  useEffect(() => {
-    setPage(0);
-  }, [filter]);
-
-  const googleStatus = statuses.find((status) => status.source === "google");
-  const profiles = statuses.length
-    ? statuses
-    : [
-        { source: "google" as ReviewSource, label: "Google", profile_url: "https://www.google.com/search?q=cbs+masonry+victoria+bc" },
-        { source: "facebook" as ReviewSource, label: "Facebook", profile_url: "https://www.facebook.com/CbsMasonry/reviews/" },
-        { source: "bbb" as ReviewSource, label: "BBB", profile_url: "https://www.bbb.org/ca/bc/langford/profile/mason-contractors/cbs-masonry-ltd-0047-26662" },
-      ];
-
-  const updatedLabel = googleStatus?.last_synced_at ? formatDate(googleStatus.last_synced_at) : "";
-
-  // The headline mirrors the Google Business Profile itself (e.g. 4.9 from 95 reviews) rather
-  // than an average of the subset of reviews we have fetched.
-  const googleRating = googleStatus?.average_rating != null ? Number(googleStatus.average_rating) : null;
-  const googleTotal = googleStatus?.total_reviews ?? null;
-  const hasGoogleAggregate = googleRating !== null && googleTotal !== null;
-  const headlineRating = hasGoogleAggregate ? googleRating : average;
-  const headlineCaption = hasGoogleAggregate
-    ? `${googleTotal} Google reviews`
-    : reviews.length
-    ? `${reviews.length} review${reviews.length === 1 ? "" : "s"} on the site`
-    : "Reviews loading";
+  const visible = ordered.slice(0, visibleCount);
+  const remaining = ordered.length - visible.length;
 
   return (
     <section id="reviews" className="py-20 bg-card">
       <div className="mx-auto px-6 md:px-10 max-w-[1280px]">
-        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-8">
-          <div>
-            <h2 className="text-[clamp(22px,3vw,32px)] font-bold text-foreground mb-3">
-              What Our Clients Say
-            </h2>
-            <div className="w-10 h-[3px] rounded-full bg-primary mb-4" />
-            <p className="text-muted-foreground text-sm max-w-md">
-              The newest reviews from Google, Facebook and BBB — most recent first.
-            </p>
-          </div>
-
-          {/* Rating summary */}
-          <div className="flex items-center gap-4 px-5 py-4 rounded border border-border bg-background flex-shrink-0">
-            <div className="text-4xl font-extrabold text-foreground leading-none">
-              {headlineRating === null ? "—" : headlineRating.toFixed(1)}
-            </div>
-            <div className="flex flex-col gap-1">
-              <div className="flex gap-0.5">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <Star
-                    key={star}
-                    className={`w-4 h-4 ${
-                      headlineRating !== null && star <= Math.round(headlineRating)
-                        ? "fill-yellow-400 text-yellow-400"
-                        : "text-border"
-                    }`}
-                  />
-                ))}
-              </div>
-              <span className="text-xs text-muted-foreground">{headlineCaption}</span>
-              <span className="text-[11px] text-muted-foreground/80">
-                {hasGoogleAggregate ? `${reviews.length} shown here` : ""}
-                {hasGoogleAggregate && updatedLabel ? " · " : ""}
-                {updatedLabel ? `synced ${updatedLabel}` : ""}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Source filters */}
-        <div className="flex flex-wrap items-center gap-2 mb-8">
-          <button
-            onClick={() => setFilter("all")}
-            className={`px-3.5 py-1.5 rounded text-[12px] font-semibold transition-colors ${
-              filter === "all"
-                ? "bg-primary text-primary-foreground"
-                : "bg-background border border-border text-muted-foreground hover:text-foreground hover:border-primary/50"
-            }`}
-          >
-            All sources{reviews.length ? ` (${reviews.length})` : ""}
-          </button>
-          {(["google", "facebook", "bbb"] as ReviewSource[]).map((source) => (
-            <button
-              key={source}
-              onClick={() => setFilter(source)}
-              disabled={!counts[source]}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded text-[12px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                filter === source
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-background border border-border text-muted-foreground hover:text-foreground hover:border-primary/50"
-              }`}
-            >
-              <SourceMark source={source} />
-              {SOURCE_LABEL[source]}
-              {counts[source] ? ` (${counts[source]})` : ""}
-            </button>
-          ))}
+        <div className="mb-10">
+          <h2 className="text-[clamp(22px,3vw,32px)] font-bold text-foreground mb-3">
+            What Our Clients Say
+          </h2>
+          <div className="w-10 h-[3px] rounded-full bg-primary mb-4" />
+          <p className="text-muted-foreground text-sm max-w-md">
+            Check out our reviews from Google and Facebook.
+          </p>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
-            {[0, 1, 2].map((index) => (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {[0, 1, 2, 3, 4, 5].map((index) => (
               <div key={index} className="bg-background border border-border rounded p-5 h-56 animate-pulse" />
             ))}
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="bg-background border border-dashed border-border rounded px-6 py-12 text-center mb-8">
-            <Quote className="w-7 h-7 text-muted-foreground/60 mx-auto mb-4" />
-            <p className="text-[15px] font-semibold text-foreground mb-2">
-              {reviews.length ? "No reviews from this source yet" : "Reviews are syncing"}
-            </p>
+        ) : ordered.length === 0 ? (
+          <div className="bg-background border border-dashed border-border rounded px-6 py-12 text-center">
+            <p className="text-[15px] font-semibold text-foreground mb-2">Reviews are syncing</p>
             <p className="text-sm text-muted-foreground max-w-md mx-auto mb-5">
-              {reviews.length
-                ? "Pick another source to see the reviews we have."
-                : "Our newest Google reviews load automatically. You can also read them on each of our profiles."}
+              Our newest reviews load automatically. You can also read them on each of our profiles.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {profiles.map((profile) => (
+              {PROFILE_LINKS.map((profile) => (
                 <a
                   key={profile.source}
-                  href={profile.profile_url ?? "#"}
+                  href={profile.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-border text-[12px] font-semibold text-foreground hover:border-primary hover:text-primary transition-colors"
@@ -212,115 +143,43 @@ const Reviews = () => {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {visible.map((review) => (
-                <article
-                  key={review.id}
-                  className="bg-background border border-border rounded p-5 flex flex-col gap-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-xs font-bold text-primary-foreground flex-shrink-0">
-                        {initialsOf(review.author_name)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-foreground truncate">
-                          {review.author_name}
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {formatDate(review.reviewed_at)}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-shrink-0 opacity-80">
-                      <SourceMark source={review.source} />
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        {SOURCE_LABEL[review.source]}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-0.5">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <Star
-                        key={star}
-                        className={`w-3 h-3 ${
-                          star <= review.rating ? "fill-yellow-400 text-yellow-400" : "text-border"
-                        }`}
-                      />
-                    ))}
-                  </div>
-
-                  {review.body ? (
-                    <p className="text-[13px] leading-relaxed text-muted-foreground flex-1">
-                      "{review.body}"
-                    </p>
-                  ) : (
-                    <p className="text-[13px] italic text-muted-foreground/70 flex-1">
-                      Rated {review.rating} stars
-                    </p>
-                  )}
-                </article>
+                <ReviewCard key={review.id} review={review} />
               ))}
             </div>
 
-            {totalPages > 1 && (
-              <div className="flex items-center justify-center gap-3">
+            <div className="mt-8 flex flex-col items-center gap-2">
+              {remaining > 0 ? (
                 <button
-                  onClick={() => setPage(Math.max(0, currentPage - 1))}
-                  disabled={currentPage === 0}
-                  className="w-9 h-9 rounded-full border border-border bg-background text-muted-foreground flex items-center justify-center hover:border-primary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                  aria-label="Previous reviews"
+                  onClick={() => setVisibleCount((count) => count + MORE_BATCH)}
+                  className="px-8 py-3 border-2 border-primary text-primary text-[13px] font-bold uppercase tracking-[0.08em] rounded-sm hover:bg-primary hover:text-primary-foreground transition-all duration-150"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  Show more reviews
                 </button>
-                {totalPages <= 7 ? (
-                  <div className="flex gap-2">
-                    {Array.from({ length: totalPages }).map((_, index) => (
-                      <button
-                        key={index}
-                        onClick={() => setPage(index)}
-                        aria-label={`Reviews page ${index + 1}`}
-                        className={`h-1.5 rounded-full transition-all duration-200 border-none ${
-                          index === currentPage ? "w-6 bg-primary" : "w-1.5 bg-border hover:bg-muted-foreground"
-                        }`}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <span className="text-[11px] font-semibold text-muted-foreground px-2">
-                    Page {currentPage + 1} of {totalPages}
-                  </span>
-                )}
-                <button
-                  onClick={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
-                  disabled={currentPage === totalPages - 1}
-                  className="w-9 h-9 rounded-full border border-border bg-background text-muted-foreground flex items-center justify-center hover:border-primary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                  aria-label="Next reviews"
+              ) : null}
+              <span className="text-[12px] text-muted-foreground">
+                Showing {visible.length} of {ordered.length} reviews
+              </span>
+            </div>
+
+            <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
+              {PROFILE_LINKS.map((profile) => (
+                <a
+                  key={profile.source}
+                  href={profile.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded border border-border bg-background text-[12px] font-semibold text-foreground hover:border-primary hover:text-primary transition-colors"
                 >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+                  <SourceMark source={profile.source} />
+                  Read {profile.label} reviews
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              ))}
+            </div>
           </>
         )}
-
-        {/* Profile links */}
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-          {profiles.map((profile) => (
-            <a
-              key={profile.source}
-              href={profile.profile_url ?? "#"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded border border-border bg-background text-[12px] font-semibold text-foreground hover:border-primary hover:text-primary transition-colors"
-            >
-              <SourceMark source={profile.source} />
-              Read {profile.label} reviews
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          ))}
-        </div>
       </div>
     </section>
   );
