@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import {
   AlertCircle,
@@ -69,7 +69,7 @@ interface FileChipProps {
   onCopy: (id: string, url: string) => void;
 }
 
-const FileChip = ({
+const FileChip = memo(({
   staged,
   selected,
   context,
@@ -103,6 +103,8 @@ const FileChip = ({
           <img
             src={staged.previewUrl}
             alt=""
+            loading="lazy"
+            decoding="async"
             className="w-full h-full object-cover pointer-events-none"
           />
         ) : (
@@ -170,7 +172,7 @@ const FileChip = ({
       )}
     </div>
   );
-};
+});
 
 interface CategoryTargetProps {
   label: string;
@@ -239,6 +241,9 @@ const AdminUpload = () => {
   const [featureHome, setFeatureHome] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [allCopied, setAllCopied] = useState(false);
+  const [progress, setProgress] = useState<{ total: number; done: number; failed: number } | null>(null);
+  const abortRef = useRef(false);
+  const runningRef = useRef(false);
   const [lastUpload, setLastUpload] = useState<{
     total: number;
     photos: number;
@@ -309,7 +314,7 @@ const AdminUpload = () => {
   };
 
   /** Puts a staged file into a category, or back into the unsorted tray. */
-  const assignTo = (id: string, folder: string) => {
+  const assignTo = useCallback((id: string, folder: string) => {
     setFiles((prev) => {
       const position = prev.filter((f) => f.id !== id && f.folder === folder).length;
       return prev.map((f) =>
@@ -325,27 +330,55 @@ const AdminUpload = () => {
       );
     });
     setSelectedId(null);
+  }, []);
+
+  const handleUnassign = useCallback((id: string) => assignTo(id, UNSORTED), [assignTo]);
+
+  const handleChipSelect = useCallback(
+    (id: string) => setSelectedId((current) => (current === id ? null : id)),
+    []
+  );
+
+  /** Puts every unsorted file into one category at once. */
+  const assignAllUnsorted = (folder: string) => {
+    if (!folder) return;
+    setFiles((prev) => {
+      let position = prev.filter((f) => f.folder === folder).length;
+      return prev.map((f) => {
+        if (f.status !== "pending" || f.folder) return f;
+        const index = position++;
+        return {
+          ...f,
+          folder,
+          editedName: f.nameEdited ? f.editedName : suggestName(f.file, folder, index),
+        };
+      });
+    });
+    setSelectedId(null);
   };
 
-  const removeFile = (id: string) => {
+  const removeFile = useCallback((id: string) => {
     setFiles((prev) => {
       const target = prev.find((f) => f.id === id);
       if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((f) => f.id !== id);
     });
     setSelectedId((current) => (current === id ? null : current));
-  };
+  }, []);
 
-  const renameFile = (id: string, name: string) =>
-    setFiles((prev) =>
-      prev.map((f) => (f.id === id ? { ...f, editedName: name, nameEdited: true } : f))
-    );
+  const renameFile = useCallback(
+    (id: string, name: string) =>
+      setFiles((prev) =>
+        prev.map((f) => (f.id === id ? { ...f, editedName: name, nameEdited: true } : f))
+      ),
+    []
+  );
 
-  const handleChipDragStart = (event: React.DragEvent, id: string) => {
+  const handleChipDragStart = useCallback((event: React.DragEvent, id: string) => {
     event.dataTransfer.setData("text/plain", id);
     event.dataTransfer.effectAllowed = "move";
     setSelectedId(id);
-  };
+  }, []);
 
   const handleBucketDrop = (event: React.DragEvent, folder: string) => {
     event.preventDefault();
@@ -365,85 +398,123 @@ const AdminUpload = () => {
     if (selectedId) assignTo(selectedId, folder);
   };
 
-  const uploadAll = async () => {
-    if (!canUpload) return;
+  const patchFile = (id: string, patch: Partial<StagedFile>) =>
+    setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+
+  /** How many files upload at the same time; large batches finish far sooner. */
+  const UPLOAD_CONCURRENCY = 4;
+
+  const runUpload = async (queue: StagedFile[]) => {
+    if (!queue.length || runningRef.current) return;
+    runningRef.current = true;
+    abortRef.current = false;
     setUploading(true);
+    setProgress({ total: queue.length, done: 0, failed: 0 });
 
     // Empty gallery spots, tracked per category so a mixed batch still fills pages correctly.
     const freeSlotsByFolder = new Map<string, string[]>();
-    const uploaded: StagedFile[] = [];
-    let placed = 0;
+    const succeeded: StagedFile[] = [];
     const foldersUsed = new Set<string>();
+    let placed = 0;
+    let nextIndex = 0;
+    let completed = 0;
 
-    for (const staged of pending) {
-      setFiles((prev) =>
-        prev.map((f) => (f.id === staged.id ? { ...f, status: "uploading" } : f))
-      );
+    const worker = async () => {
+      for (;;) {
+        if (abortRef.current) return;
+        const index = nextIndex;
+        nextIndex += 1;
+        if (index >= queue.length) return;
+        const staged = queue[index];
 
-      try {
-        const formData = new FormData();
-        formData.append("file", staged.file);
-        formData.append("fileName", staged.editedName);
-        formData.append("folder", staged.folder);
-        formData.append("featuredHome", String(featureHome && staged.kind === "image"));
+        patchFile(staged.id, { status: "uploading", error: undefined });
 
-        const { data, error } = await supabase.functions.invoke("bunny-upload", { body: formData });
+        try {
+          const formData = new FormData();
+          formData.append("file", staged.file);
+          formData.append("fileName", staged.editedName);
+          formData.append("folder", staged.folder);
+          formData.append("featuredHome", String(featureHome && staged.kind === "image"));
 
-        if (error || !data?.cdnUrl) {
-          throw new Error(error?.message || data?.error || "Upload failed");
+          const { data, error } = await supabase.functions.invoke("bunny-upload", { body: formData });
+
+          if (error || !data?.cdnUrl) {
+            throw new Error(error?.message || data?.error || "Upload failed");
+          }
+
+          patchFile(staged.id, { status: "done", cdnUrl: data.cdnUrl, error: undefined });
+          succeeded.push(staged);
+          foldersUsed.add(staged.folder);
+
+          if (staged.kind === "image") {
+            const page = servicePageForFolder(staged.folder);
+            if (page) {
+              if (!freeSlotsByFolder.has(staged.folder)) {
+                freeSlotsByFolder.set(
+                  staged.folder,
+                  slotKeysForPage(page).gallery.filter((key) => !slots[key])
+                );
+              }
+              const slotKey = freeSlotsByFolder.get(staged.folder)!.shift();
+              if (slotKey) {
+                await assignSlot(slotKey, data.cdnUrl, page.slug);
+                placed += 1;
+              }
+            }
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          patchFile(staged.id, { status: "error", error: message });
+          completed += 1;
+          setProgress((prev) => (prev ? { ...prev, done: completed, failed: prev.failed + 1 } : prev));
+          continue;
         }
 
-        setFiles((prev) =>
-          prev.map((f) => (f.id === staged.id ? { ...f, status: "done", cdnUrl: data.cdnUrl } : f))
-        );
-        foldersUsed.add(staged.folder);
-        uploaded.push(staged);
-
-        if (staged.kind === "video") continue;
-
-        const page = servicePageForFolder(staged.folder);
-        if (!page) continue;
-
-        if (!freeSlotsByFolder.has(staged.folder)) {
-          freeSlotsByFolder.set(
-            staged.folder,
-            slotKeysForPage(page).gallery.filter((key) => !slots[key])
-          );
-        }
-        const slotKey = freeSlotsByFolder.get(staged.folder)!.shift();
-        if (slotKey) {
-          await assignSlot(slotKey, data.cdnUrl, page.slug);
-          placed += 1;
-        }
-      } catch (err) {
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === staged.id ? { ...f, status: "error", error: String(err) } : f
-          )
-        );
+        completed += 1;
+        setProgress((prev) => (prev ? { ...prev, done: completed } : prev));
       }
-    }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(UPLOAD_CONCURRENCY, queue.length) }, () => worker())
+    );
 
     await refetchSlots();
     setLastUpload({
-      total: uploaded.length,
-      photos: uploaded.filter((f) => f.kind === "image").length,
-      videos: uploaded.filter((f) => f.kind === "video").length,
+      total: succeeded.length,
+      photos: succeeded.filter((f) => f.kind === "image").length,
+      videos: succeeded.filter((f) => f.kind === "video").length,
       folders: [...foldersUsed].map(folderLabel),
       placed,
       featured: featureHome,
     });
+    runningRef.current = false;
     setUploading(false);
+    setProgress(null);
   };
 
-  const copyUrl = async (id: string, url: string) => {
+  const uploadAll = async () => {
+    if (!canUpload) return;
+    await runUpload(pending);
+  };
+
+  const retryFailed = async () => {
+    const failed = files.filter((f) => f.status === "error");
+    if (!failed.length || uploading) return;
+    setFiles((prev) =>
+      prev.map((f) => (f.status === "error" ? { ...f, status: "pending", error: undefined } : f))
+    );
+    await runUpload(failed.map((f) => ({ ...f, status: "pending" as FileStatus, error: undefined })));
+  };
+
+  const copyUrl = useCallback(async (id: string, url: string) => {
     await navigator.clipboard.writeText(url);
     setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, copied: true } : f)));
     setTimeout(
       () => setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, copied: false } : f))),
       2000
     );
-  };
+  }, []);
 
   const copyAllUrls = async () => {
     const urls = files.filter((f) => f.cdnUrl).map((f) => f.cdnUrl).join("\n");
@@ -453,6 +524,17 @@ const AdminUpload = () => {
   };
 
   const unsortedFiles = pending.filter((f) => !f.folder);
+  const failedCount = files.filter((f) => f.status === "error").length;
+
+  useEffect(() => {
+    if (!uploading) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploading]);
 
   return (
     <AdminLayout>
@@ -496,6 +578,42 @@ const AdminUpload = () => {
             )}
           </div>
         </div>
+
+        {/* Upload progress */}
+        {uploading && progress && (
+          <div className="rounded border border-primary/30 bg-primary/5 px-4 py-3">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <span className="text-xs font-semibold text-foreground">
+                Uploading {progress.done} of {progress.total}…
+              </span>
+              <div className="flex items-center gap-3">
+                {progress.failed > 0 && (
+                  <span className="text-[11px] text-destructive">{progress.failed} failed</span>
+                )}
+                <button
+                  onClick={() => {
+                    abortRef.current = true;
+                  }}
+                  className="text-[11px] text-muted-foreground hover:text-foreground underline"
+                >
+                  Stop
+                </button>
+              </div>
+            </div>
+            <div className="h-1.5 rounded bg-background border border-border overflow-hidden">
+              <div
+                className="h-full bg-primary transition-all"
+                style={{
+                  width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%`,
+                }}
+              />
+            </div>
+            <p className="text-[10px] text-muted-foreground mt-2">
+              Keep this tab open until it finishes — files already uploaded are saved, and failed
+              ones can be retried.
+            </p>
+          </div>
+        )}
 
         {/* Home page gallery option */}
         <div className="flex items-start gap-3 rounded border border-border bg-card px-4 py-3">
@@ -545,6 +663,22 @@ const AdminUpload = () => {
           </div>
         )}
 
+        {/* Failed files can be retried without re-adding them */}
+        {!uploading && failedCount > 0 && (
+          <div className="rounded border border-destructive/30 bg-destructive/5 px-4 py-3 flex items-center justify-between gap-3">
+            <span className="text-xs text-foreground">
+              {failedCount} file{failedCount === 1 ? "" : "s"} failed to upload. They are still
+              staged below{files.length > 0 ? " with their error" : ""}.
+            </span>
+            <button
+              onClick={retryFailed}
+              className="px-3 py-1.5 rounded text-[11px] font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors whitespace-nowrap"
+            >
+              Retry failed
+            </button>
+          </div>
+        )}
+
         {/* Drop zone */}
         <div
           onDragOver={(event) => {
@@ -570,6 +704,9 @@ const AdminUpload = () => {
           </p>
           <p className="text-xs text-muted-foreground">
             JPG, PNG, WebP, MP4, WebM, MOV — multiple files supported
+          </p>
+          <p className="text-[11px] text-muted-foreground/70 mt-1">
+            Staged files live in this tab until they upload — refreshing or closing it clears them.
           </p>
           <input
             ref={fileInputRef}
@@ -654,9 +791,26 @@ const AdminUpload = () => {
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Unsorted <span className={unsortedCount ? "text-primary" : ""}>({unsortedCount})</span>
                   </span>
-                  <span className="text-[10px] text-muted-foreground">
-                    {selectedId ? "Now click a category on the left" : "Drag a file to the left, or click it first"}
-                  </span>
+                  {unsortedCount > 0 ? (
+                    <select
+                      value=""
+                      onChange={(event) => assignAllUnsorted(event.target.value)}
+                      disabled={uploading}
+                      title="Put every unsorted file into one category at once"
+                      className="text-[10px] border border-border rounded bg-background text-foreground px-1.5 py-1 max-w-[190px]"
+                    >
+                      <option value="">Move all {unsortedCount} to…</option>
+                      {orderedCategories.map((category) => (
+                        <option key={category.value} value={category.value}>
+                          {category.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground">
+                      {selectedId ? "Now click a category on the left" : "Drag a file to the left, or click it first"}
+                    </span>
+                  )}
                 </div>
 
                 {unsortedFiles.length === 0 ? (
@@ -673,10 +827,10 @@ const AdminUpload = () => {
                         staged={staged}
                         selected={selectedId === staged.id}
                         context="tray"
-                        onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+                        onSelect={handleChipSelect}
                         onDragStart={handleChipDragStart}
                         onRemove={removeFile}
-                        onUnassign={(id) => assignTo(id, UNSORTED)}
+                        onUnassign={handleUnassign}
                         onRename={renameFile}
                         onCopy={copyUrl}
                       />
@@ -720,10 +874,10 @@ const AdminUpload = () => {
                           staged={staged}
                           selected={selectedId === staged.id}
                           context="bucket"
-                          onSelect={(id) => setSelectedId((current) => (current === id ? null : id))}
+                          onSelect={handleChipSelect}
                           onDragStart={handleChipDragStart}
                           onRemove={removeFile}
-                          onUnassign={(id) => assignTo(id, UNSORTED)}
+                          onUnassign={handleUnassign}
                           onRename={renameFile}
                           onCopy={copyUrl}
                         />
